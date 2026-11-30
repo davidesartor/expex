@@ -29,6 +29,8 @@ from expex import f32, i32, Static
 |---|---|
 | [EX101](#ex101) | An argument does not match its annotation |
 | [EX102](#ex102) | The return value does not match its annotation |
+| [EX103](#ex103) | An annotated local variable does not match |
+| [EX104](#ex104) | A constraint on the sizes is violated |
 
 **2xx · Traced values, control flow and keys**
 
@@ -36,6 +38,18 @@ from expex import f32, i32, Static
 |---|---|
 | [EX201](#ex201) | A traced value where Python needs a concrete one |
 | [EX202](#ex202) | A static parameter or a size is traced |
+| [EX203](#ex203) | A condition is an array, not a single True/False |
+| [EX204](#ex204) | The branches of a traced `if` disagree |
+| [EX205](#ex205) | A list grows inside traced control flow |
+| [EX206](#ex206) | A variable first assigned in a traced loop is used after it |
+| [EX207](#ex207) | A non-array value changes inside a traced loop |
+| [EX208](#ex208) | `range()` with a traced step |
+| [EX209](#ex209) | A Python object is updated inside traced control flow |
+| [EX210](#ex210) | Collected values of unknown number while proving |
+| [EX211](#ex211) | `expex.rows` / `expex.stack` with nothing to stack |
+| [EX212](#ex212) | A variable changes shape or dtype inside a traced loop |
+| [EX213](#ex213) | A traced condition decides whether the function returns a value |
+| [EX214](#ex214) | An update of a parameter is lost |
 | [EX221](#ex221) | A key is needed while tracing, with no key in scope |
 | [EX222](#ex222) | The key in scope was set outside jit/vmap/grad |
 | [EX223](#ex223) | A random function under `jax.vmap` shares one key |
@@ -46,7 +60,11 @@ from expex import f32, i32, Static
 |---|---|
 | [EX401](#ex401) | A malformed annotation |
 | [EX402](#ex402) | An annotation uses an undefined name |
+| [EX403](#ex403) | A size expression cannot be parsed |
 | [EX404](#ex404) | A fixed size is declared wrongly |
+| [EX405](#ex405) | A size used in a helper defined outside the function |
+| [EX406](#ex406) | A size used by name in a body that is not converted |
+| [EX407](#ex407) | A size is not known in this call |
 | [EX410](#ex410) | An annotation used as a value |
 | [EX412](#ex412) | A declared size is never used |
 
@@ -55,6 +73,8 @@ from expex import f32, i32, Static
 | Code | Error |
 |---|---|
 | [EX701](#ex701) | The prover cannot invent a value |
+| [EX702](#ex702) | Holds at the sizes tried, but not proved |
+| [EX703](#ex703) | No sizes satisfy the constraints |
 | [EX704](#ex704) | The function raised while traced on abstract inputs |
 | [EX705](#ex705) | A tool was given something it cannot inspect |
 
@@ -138,6 +158,75 @@ EX102 shift(): the return value does not match its annotation.
 declare `-> f32[T - 1]`, or pad the result back to `T`. `expex.prove(shift)`
 finds these without running the function.
 
+<a id="ex103"></a>
+
+### EX103 · An annotated local variable does not match
+
+A local variable annotated in the body (`y: f32[T] = ...`) is assigned a value
+that does not match its annotation.
+
+```python
+@expex.fn
+def double[T](x: f32[T]) -> f32[2 * T]:
+    y: f32[T] = jnp.concatenate([x, x])
+    return y
+
+try:
+    double(jnp.ones(3))
+except expex.ShapeError as e:
+    print(e.code, e)
+```
+
+```
+EX103 double(): local variable `y` does not match its annotation.
+
+    declared  y: f32[T]
+    assigned     f32[6]
+
+    T is 3 (from `x: f32[3]`), but axis 0 of `y` is 6.
+    Bound so far: T=3.
+
+    at example.py:3
+    > y: f32[T] = jnp.concatenate([x, x])
+
+    double[T](x: f32[T]) -> f32[2 * T]
+    defined at example.py:1
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex103
+```
+
+**Fix.** The message gives the line (`at file:line`). Fix the annotation of the local
+(`y: f32[2 * T]`) or the expression assigned to it.
+
+<a id="ex104"></a>
+
+### EX104 · A constraint on the sizes is violated
+
+A constraint on the sizes (a leading `assert` such as `assert D % heads == 0`)
+does not hold for the arguments of a call.
+
+```python
+@expex.fn
+def split_heads[T, D](x: f32[T, D], heads: int) -> f32[heads, T, D // heads]:
+    assert D % heads == 0
+    return x.reshape(T, heads, D // heads).transpose(1, 0, 2)
+
+try:
+    split_heads(jnp.ones((5, 8)), heads=3)
+except expex.ShapeError as e:
+    print(e.code, e)
+```
+
+```
+EX104 split_heads(): constraint `D % heads == 0` is violated (D=8, heads=3).
+
+    split_heads[T, D](x: f32[T, D], heads: int) -> f32[heads, T, D // heads]
+    defined at example.py:1
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex104
+```
+
+**Fix.** Call the function with sizes that satisfy the constraint (here a `heads` that
+divides `D`). If the constraint is stricter than the body needs, relax it.
+
 ## 2xx · Traced values, control flow and keys
 
 <a id="ex201"></a>
@@ -148,7 +237,8 @@ Inside `jax.jit`, `jax.vmap` or `jax.grad` arrays have no values, only shapes,
 and the code asks Python for one: an `if` in a plain helper function, `int(x)`,
 `np.asarray(x)`, a boolean mask that changes a shape. JAX raises its own error
 (here a `TracerBoolConversionError`); expex adds a note saying what needs the
-value, with the code.
+value, with the code. The `if`, `while` and `for` of an `@expex.fn` body work on
+traced values: this is about the code they call.
 
 ```python
 def clip(v):  # a plain helper: its `if` is Python's
@@ -177,7 +267,8 @@ EX201 expex: `if v > 1:`  (example.py:2) needs a concrete Python bool (for `if`,
   see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex201
 ```
 
-**Fix.** Keep the computation in JAX: `jnp.where(cond, a, b)` to choose
+**Fix.** Make the helper an `@expex.fn` (its body is converted too), define it inside
+the function, or keep the computation in JAX: `jnp.where(cond, a, b)` to choose
 a value, `jax.lax.cond` / `jax.lax.while_loop` for control flow, `x[i]` with a
 traced `i` to index an array. If the value is configuration
 rather than data, declare the parameter `Static[...]` (or `int`), so it stays
@@ -208,6 +299,393 @@ EX202 tile(): `times` sets a size, so it must be known when the function is trac
 ```
 
 **Fix.** Mark the parameter static: `jax.jit(tile, static_argnames="times")`.
+
+<a id="ex203"></a>
+
+### EX203 · A condition is an array, not a single True/False
+
+The condition of an `if` or `while` is an array with several elements, not a
+single True/False.
+
+```python
+@expex.fn
+def relu[N](x: f32[N]) -> f32[N]:
+    if x > 0:
+        return x
+    return 0 * x
+
+try:
+    relu(jnp.ones(3))
+except expex.StageError as e:
+    print(e.code, e)
+```
+
+```
+EX203 the condition of the `if` at example.py:3 is an array of shape (3,), not a single True/False.
+    - to choose per element:      write the function for one element (x: f32): a call
+                                  on an array maps over it. Or jnp.where(cond, a, b)
+    - to test all/any elements:   cond.all()  /  cond.any()
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex203
+```
+
+**Fix.** Write the function for one element (`x: f32`): called on an array, it is mapped
+over it, and the `if` becomes a select per element. Or use
+`jnp.where(x > 0, x, 0)`, or reduce the condition (`(x > 0).all()`).
+
+<a id="ex204"></a>
+
+### EX204 · The branches of a traced `if` disagree
+
+A traced `if` runs both branches and selects the results, so every variable it
+sets must have the same type, shape and dtype in both branches.
+
+```python
+@jax.jit
+@expex.fn
+def head[N](x: f32[N]) -> f32:
+    if x.sum() > 0:
+        y = x
+    else:
+        y = x[:1]
+    return y.sum()
+
+try:
+    head(jnp.ones(3))
+except expex.StageError as e:
+    print(e.code, e)
+```
+
+```
+EX204 `y` has shape f32[3] in one branch of the traced `if` at example.py:4 and f32[1] in the other.
+    Both branches must give it the same shape and dtype.
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex204
+```
+
+**Fix.** Give the variable the same shape in both branches (pad or mask instead of
+slicing a data-dependent amount), or compute the differing part after the `if`.
+
+<a id="ex205"></a>
+
+### EX205 · A list grows inside traced control flow
+
+`list.append` runs under a traced condition (an `if` or `while` on traced
+values, or a `for` whose number of iterations is traced), so the length of the
+list would depend on the data.
+
+```python
+@jax.jit
+@expex.fn
+def positives(x: f32) -> f32:
+    ys = []
+    if x > 0:
+        ys.append(x)
+    return jnp.asarray(ys).sum()
+
+try:
+    positives(1.0)
+except expex.StageError as e:
+    print(e.code, e)
+```
+
+```
+EX205 `ys` has 1 item in one branch of the traced `if` at example.py:5 and 0 in the other, so the list's length would depend on data.
+    Append in both branches, or append once and select the value: ys.append(jnp.where(cond, a, b)).
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex205
+```
+
+**Fix.** Append in both branches, or append once and select the value
+(`ys.append(jnp.where(x > 0, x, 0))`). When the number of items really depends
+on data, declare a bound: `ys = expex.bounded(n)` takes appends under traced
+conditions and loops, and comes back as a `Padded` (`values`, `count`).
+
+<a id="ex206"></a>
+
+### EX206 · A variable first assigned in a traced loop is used after it
+
+A variable that is not an array (a string, a Python object) is first assigned
+inside a traced loop (a `while` on traced values, or a `for` whose number of
+iterations is traced) and used after it: if the loop runs zero times it has no
+value. (A number or an array first assigned in the loop starts as zeros.)
+
+```python
+@jax.jit
+@expex.fn
+def grow(x: f32) -> f32:
+    while x < 10:
+        x = x * 2
+        how = "doubled"
+    print(how)
+    return x
+
+try:
+    grow(1.0)
+except expex.StageError as e:
+    print(e.code, e)
+```
+
+```
+EX206 `how` is first assigned inside the traced `while` at example.py:4 and used after it. Give it a value before the loop.
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex206
+```
+
+**Fix.** Give the variable a value before the loop (`how = "doubled"`); if the loop
+changes it, make it an array (see [EX207](#ex207)).
+
+<a id="ex207"></a>
+
+### EX207 · A non-array value changes inside a traced loop
+
+A value that is not an array (a Python number, a string, a list) changes inside
+a traced loop. Only arrays can change from one iteration of a compiled loop to
+the next.
+
+```python
+@jax.jit
+@expex.fn
+def halvings(x: f32) -> f32:
+    steps = "none"
+    while x > 1:
+        x = x / 2
+        steps = "some"
+    return x
+
+try:
+    halvings(10.0)
+except expex.StageError as e:
+    print(e.code, e)
+```
+
+```
+EX207 `steps` (str 'none') changes inside the traced `while` at example.py:5; only arrays can change in a traced loop.
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex207
+```
+
+**Fix.** Make the value an array (`steps = jnp.int32(0)`, then `steps = steps + 1`), or
+compute it outside the loop.
+
+<a id="ex208"></a>
+
+### EX208 · `range()` with a traced step
+
+`range(start, stop, step)` is given a traced step in an `@expex.fn` body.
+
+```python
+@jax.jit
+@expex.fn
+def every[N](x: f32[N], step: i32) -> f32:
+    total = 0.0
+    for i in range(0, N, step):
+        total = total + x[i]
+    return total
+
+try:
+    every(jnp.ones(6), jnp.int32(2))
+except expex.StageError as e:
+    print(e.code, e)
+```
+
+```
+EX208 range() with a traced step is not supported; make the step a Python int.
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex208
+```
+
+**Fix.** Make the step a Python int: a `Static[int]` (or `int`) parameter. A traced start
+or stop is fine.
+
+<a id="ex209"></a>
+
+### EX209 · A Python object is updated inside traced control flow
+
+An attribute of a plain Python object is assigned inside traced control flow
+(lists, dicts, arrays and structs are updated functionally there, so they are fine). The update would happen once, while tracing, not
+once per iteration or branch.
+
+```python
+class Counter:
+    positive = 0
+
+@jax.jit
+@expex.fn
+def count(x: f32) -> f32:
+    seen = Counter()
+    if x > 0:
+        seen.positive += 1
+    return x
+
+try:
+    count(1.0)
+except expex.StageError as e:
+    print(e.code, e)
+```
+
+```
+EX209 attribute assignment on a Counter inside traced control flow: the update would happen once while tracing, not once per iteration or branch. Use a JAX array (updated functionally) or move it out of the traced code
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex209
+```
+
+**Fix.** Keep the state in a JAX array and update it functionally
+(`n = jnp.where(x > 0, n + 1, n)`), or move the update out of the traced code.
+
+<a id="ex210"></a>
+
+### EX210 · Collected values of unknown number while proving
+
+The prover runs the body on symbolic sizes. There, a loop that collects values
+(`ys.append(...)`) gives a list whose length is a symbol, and `jnp.stack(ys)`
+needs to know it. The prover reports the function as failing with this code.
+
+```python
+@expex.fn
+def running[T](x: f32[T]) -> f32[T]:
+    s, ys = 0.0, []
+    for t in range(T):
+        s = s + x[t]
+        ys.append(s)
+    return jnp.stack(ys)
+
+report = expex.prove(running)
+print(report.code, report)
+```
+
+```
+EX210 example.running: spot-checked
+    holds at sizes T=2; T=3; T=1; T=11, but could not be proved for all sizes:
+        TypeError: the values collected by this loop number T, a size not known while proving: use jnp.asarray(ys) (or expex.stack(ys) for pytrees), which takes the stacked array as it is, rather than jnp.stack(ys).
+          see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex210
+```
+
+**Fix.** Use `jnp.asarray(ys)` (or `expex.stack(ys)` for pytrees), which takes the
+stacked array as it is.
+
+<a id="ex211"></a>
+
+### EX211 · `expex.rows` / `expex.stack` with nothing to stack
+
+`expex.stack` is given an empty list, or `expex.rows` a pytree with no arrays or
+with arrays whose leading axes differ.
+
+```python
+try:
+    expex.stack([])
+except ValueError as e:
+    print(e.code, e)
+```
+
+```
+EX211 stack() of an empty list
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex211
+```
+
+**Fix.** Pass at least one element to `expex.stack`; give `expex.rows` arrays that share
+their leading axis.
+
+<a id="ex212"></a>
+
+### EX212 · A variable changes shape or dtype inside a traced loop
+
+A `while` (or a `for` over a traced number of iterations) becomes
+`lax.while_loop`, which carries each variable it assigns from one iteration to
+the next with one shape and dtype. In Python an iteration can turn an `int32`
+into a `float32`, or grow an array; a traced loop cannot. (A Python number
+before the loop may become an array of its kind: `acc = 0`, then `acc += x`.)
+
+```python
+@expex.fn
+def halve(x: f32, k: i32) -> f32:
+    while x > 1:
+        x = x / 2
+        k = x  # k was an int32
+    return x + k
+
+try:
+    jax.jit(halve)(jnp.float32(10.0), jnp.int32(0))
+except expex.StageError as e:
+    print(e.code, e)
+```
+
+```
+EX212 `k` is i32[()] before an iteration of the traced `while` at example.py:3 and f32[()] after it: a traced loop keeps the shape and dtype of what it carries.
+    Give it its final shape and dtype before the loop (k = jnp.asarray(k, jnp.float32)).
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex212
+```
+
+**Fix.** Give the variable its final dtype before the loop
+(`k = jnp.asarray(k, jnp.float32)`), use another variable for the new value, or
+preallocate an array of the final size and fill it (`out = out.at[i].set(v)`).
+
+<a id="ex213"></a>
+
+### EX213 · A traced condition decides whether the function returns a value
+
+A function that returns on some paths and falls off its end on others returns
+`None` on those. When a traced condition chooses the path, the result would be a
+value for some data and `None` for other data, which no traced function can
+return (a zero in place of `None` would be a wrong answer, silently).
+
+```python
+@expex.fn
+def positive(x: f32):
+    if x > 0:
+        return x
+    # falls off the end: None
+
+try:
+    jax.jit(positive)(jnp.float32(-1.0))
+except expex.StageError as e:
+    print(e.code, e)
+```
+
+```
+EX213 positive(): whether it returns a value or falls off its end (returning None) depends on a traced value. A traced function returns the same kind of value on every path: end it with a `return`, or give the `if` an `else` that returns.
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex213
+```
+
+**Fix.** Return a value on every path: end the function with a `return`, or give
+the `if` an `else` that returns.
+
+<a id="ex214"></a>
+
+### EX214 · An update of a parameter is lost
+
+Inside an `@expex.fn`, assigning into a part of an array or a struct makes a new
+one and rebinds the name to it; the caller's value is untouched. When the name is
+a parameter and nothing uses it afterwards, the new value is dropped, and code
+written for NumPy's in-place updates would silently do nothing.
+
+```python
+@expex.fn
+def clear(board: f32[3, 3]):
+    board[0, 0] = 0.0
+
+try:
+    clear(jnp.ones((3, 3)))
+except expex.StageError as e:
+    print(e.code, e)
+```
+
+```
+EX214 the assignment to `board[0, 0]` at example.py:3 is lost: an array is not changed in place, the assignment makes a new one, and `board` is never used after it.
+    Return it (`return board`), and have the caller keep the result.
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex214
+```
+
+The same holds for a call that changes its receiver or an argument
+(`y = cell(x)` where the method assigns into `self`, `clear(board)`): the
+variable is rebound, and if it is a parameter nothing reads again the update
+would be dropped.
+
+**Fix.** Return the parameter and keep the result at the call
+(`board = clear(board)`). A converted caller needs neither: there the call
+statement `clear(board)` rebinds `board`, and the error is raised only where the
+update leaves converted code. Values that do change in place (NumPy arrays,
+lists, plain objects) are updated as written and raise nothing.
+
+
+
+
+
+
+
 
 <a id="ex221"></a>
 
@@ -353,6 +831,33 @@ parameters. Such an annotation is never skipped as an unknown class would be (a
 **Fix.** Declare the size (`def last[T, S](...)`) or correct its name; import
 the dtype.
 
+<a id="ex403"></a>
+
+### EX403 · A size expression cannot be parsed
+
+A size computed in the body's leading assignments (`H = D // heads`) or a
+constraint uses something sizes do not support: `/` (sizes are integers), a
+float, a call.
+
+```python
+try:
+    @expex.fn
+    def heads_first[T, D](x: f32[T, D], heads: int) -> f32[H, T, K]:
+        H, K = heads, D / heads
+        return x.reshape(T, H, K).transpose(1, 0, 2)
+except ValueError as e:
+    print(e.code, e)
+```
+
+```
+EX403 use `//` instead of `/` in 'D / heads'
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex403
+```
+
+**Fix.** Sizes are integers: use `//` for division (`K = D // heads`, with
+`assert D % heads == 0` to say it is exact), `%` for remainders, and integer
+literals.
+
 <a id="ex404"></a>
 
 ### EX404 · A fixed size is declared wrongly
@@ -386,6 +891,94 @@ EX404 board: `R:6` in `x: f32[R:6, 7]` declares a size in the annotation, which 
 **Fix.** Fix the size with an int, `def board[R = 6]`, or with `R = Literal[6]` or
 `R: Literal[6]`, which type checkers accept. Drop the default and the bound for a
 size taken from the arguments.
+
+<a id="ex405"></a>
+
+### EX405 · A size used in a helper defined outside the function
+
+A function defined outside an `@expex.fn` uses one of its sizes by name. Sizes
+are known inside the body of the function that declares them (and the functions
+nested in it), not in helpers defined elsewhere. Python raises its `NameError`;
+expex adds a note naming the helper, and the code.
+
+```python
+def flatten(x):
+    return x.reshape(T * D)
+
+@expex.fn
+def flat[T, D](x: f32[T, D]) -> f32[T * D]:
+    return flatten(x)
+
+try:
+    flat(jnp.ones((2, 3)))
+except NameError as e:
+    print(e.code, e.__notes__[0])
+```
+
+```
+EX405 expex: T is a size of flat(), but `flatten` (example.py:2) is defined outside flat(), so it does not see flat()'s sizes.
+    - define `flatten` inside flat(): a nested function sees the sizes of the call
+    - or decorate it with @expex.fn and annotate its arguments with T
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex405
+```
+
+**Fix.** Define the helper inside the function, or make it an `@expex.fn` that declares
+the size in its own annotations.
+
+<a id="ex406"></a>
+
+### EX406 · A size used by name in a body that is not converted
+
+The body of an `@expex.fn` uses a size by name, but the body is not converted
+(`rewrite_control_flow=False`, or its source is not available), so the name is not its
+size: a type parameter is the `TypeVar` itself, and a size with no Python name
+is a `NameError`.
+
+```python
+@expex.fn(rewrite_control_flow=False)
+def board[R = 6](x: f32[R, 7]) -> f32[R]:
+    return jnp.zeros(R)
+
+try:
+    board(jnp.ones((6, 7)))
+except TypeError as e:
+    print(e.code, e.__notes__[0])
+```
+
+```
+EX406 expex: R is a size of board(), but the body cannot use it by name because rewrite_control_flow=False: there, R is the type parameter itself, not its size.
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex406
+```
+
+**Fix.** Let the body be converted (drop `rewrite_control_flow=False`), or read the size
+from a shape: `x.shape[0]`.
+
+<a id="ex407"></a>
+
+### EX407 · A size is not known in this call
+
+A size is used by name where it has no value: outside an `@expex.fn` call, or
+inside one whose arguments do not fix it.
+
+```python
+@expex.fn
+def ones[T, N](x: f32[T]) -> f32[T]:
+    return x + jnp.ones(N).sum()
+
+try:
+    ones(jnp.ones(3))
+except expex.ShapeError as e:
+    print(e.code, e)
+```
+
+```
+EX407 ones(): the size N is not known in this call: only sizes that appear in the arguments, or are computed from them in an annotation, are known inside the body.
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex407
+```
+
+**Fix.** Only the sizes that appear in the arguments, or are computed from them in an
+annotation, are known in the body. Pass the size as an `int` parameter, or
+derive it in an annotation.
 
 <a id="ex410"></a>
 
@@ -459,6 +1052,74 @@ EX701 example.act: unchecked
 
 **Fix.** Give the parameter values to try, `@expex.fn(examples={"kind": ["tanh", "id"]})`,
 or a default; prove a method on an instance, `expex.prove(model.method)`.
+
+<a id="ex702"></a>
+
+### EX702 · Holds at the sizes tried, but not proved
+
+The function holds at the concrete sizes the prover tried, but could not be
+proved for all sizes: some step (often a `reshape`) depends on a property of
+the sizes the prover cannot decide. Python control flow on a size (`if T > 4`,
+`if T == 6`) is proved one region of sizes at a time (`T >= 5`, then `4 >= T`),
+but only where JAX can write the region down as a constraint: `T + 1 == 7` it
+cannot. The report is `spot-checked`. (When the reason has a code of its own,
+such as [EX210](#ex210), the report has that code.)
+
+```python
+@expex.fn
+def boost[T](x: f32[T]) -> f32[T]:
+    if x.shape[0] + 1 == 7:  # Python control flow on a size
+        return x * 2
+    return x
+
+report = expex.prove(boost)
+print(report.code, report)
+```
+
+```
+EX702 example.boost: spot-checked
+    holds at sizes T=2; T=3; T=1; T=11, but could not be proved for all sizes:
+        InconclusiveDimensionOperation: Symbolic dimension comparison 'T + 1' == '7' is inconclusive.
+        This error arises for comparison operations with shapes that
+        are non-constant, and the result of the operation cannot be represented as
+        a boolean value for all values of the symbolic dimensions involved.
+
+        Please see https://docs.jax.dev/en/latest/501/shape-polymorphism.html#comparison-of-symbolic-dimensions-is-partially-supported
+        ...
+    see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex702
+```
+
+**Fix.** Let the prover decide the step: write the comparison so that one side
+is a size alone (`T == 6`), or add a leading `assert` on the sizes (`assert T > 4`),
+which the prover assumes and every call checks; a choice made on data
+(`jnp.where`) rather than in Python holds for every size. Or accept the spot
+check: the function is right at every size tried.
+
+<a id="ex703"></a>
+
+### EX703 · No sizes satisfy the constraints
+
+The prover could not find sizes satisfying the function's constraints (its
+leading `assert`s), so it checked nothing. The report is `unchecked`.
+
+```python
+@expex.fn
+def tiny_only[T](x: f32[T]) -> f32[T]:
+    assert T > 10**12
+    return x
+
+report = expex.prove(tiny_only)
+print(report.code, report)
+```
+
+```
+EX703 example.tiny_only: unchecked
+    could not find sizes satisfying the `where` constraints.
+    see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex703
+```
+
+**Fix.** Check the constraints: they may contradict each other, or need sizes too large
+to try. Give examples of the static parameters with `@expex.fn(examples=...)`.
 
 <a id="ex704"></a>
 

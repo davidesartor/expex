@@ -8,6 +8,7 @@ import os
 import re
 import textwrap
 import types
+import typing
 import weakref
 from typing import TYPE_CHECKING, Any, Callable, Concatenate, Generic, ParamSpec, TypeVar, overload
 
@@ -17,9 +18,13 @@ from jax.core import Tracer
 
 from . import keys
 from .annotations import messages, sym
-from .annotations.dims import DExpr, DName, Env, resolve
-from .annotations.errors import Mismatch, StageError, code_of, coded
+from .annotations.dims import DExpr, DName, Env, _solve, _solve_symbolic, is_symbolic, resolve
+from .annotations.errors import Mismatch, ShapeError, StageError, code_of, coded
+from .annotations.expr import Expr
 from .annotations.spec import OpaqueSpec, SizeSpec, Spec, StaticSpec, _assumptions_of, _class_annotations, _struct_fields, parse, parse_owner, size_param, static_type
+from .staging import flow, ops
+from .staging.convert import NotConverted
+from .staging.convert import convert as _convert
 
 if TYPE_CHECKING:
     from .tools.prove import Report
@@ -47,6 +52,20 @@ class Config:
         self.checked: bool = os.environ.get("EXPEX_CHECKED", "1") not in ("0", "false", "")
         #: Attach "in f(x: f32[3, 4])" notes to exceptions passing through ``@fn``.
         self.notes: bool = os.environ.get("EXPEX_NOTES", "1") not in ("0", "false", "")
+        #: Turn ``for`` loops into ``lax.scan`` / ``vmap`` when tracing. With False,
+        #: loops over arrays and ranges are unrolled, as in plain JAX.
+        self.lower_loops: bool = os.environ.get("EXPEX_LOWER_LOOPS", "1") not in ("0", "false", "")
+        #: A loop over a list of identical layers is traced once, as one ``lax.scan``;
+        #: lists of up to this many layers are unrolled in the compiled program
+        #: (``lax.scan(unroll=True)``, a barrier between layers), which runs faster (no
+        #: stacked activations) and, on CPU, compiles gradients faster than the rolled
+        #: loop from 2 to 64 layers (benchmarks/results/compile-cpu-2026-11-23.md, as of
+        #: commit 2891a76). 0: never.
+        self.unroll_layers: int = int(os.environ.get("EXPEX_UNROLL_LAYERS", "32"))
+        #: Rewrite ``if`` / ``while`` / ``for`` on traced values into ``lax`` control
+        #: flow, and sizes used by name in the body, when a function is decorated.
+        self.rewrite_control_flow: bool = os.environ.get("EXPEX_REWRITE_CONTROL_FLOW", "1") not in ("0", "false", "")
+
     def __call__(self, **changes: Any) -> "_Scoped":
         """``with expex.config(checked=False): ...`` changes settings inside the block."""
         for k in changes:
@@ -106,6 +125,11 @@ def _scope(raw: Callable[..., Any], localns: dict[str, Any], owner: type | None 
         out.update({p.__name__: p for p in getattr(owner, "__type_params__", ())})
         out[owner.__name__] = owner
     return out
+
+
+def _settled(out: Any) -> Any:
+    """A call's result for a caller that does not rebind the arguments the call edited."""
+    return out.settled() if type(out) is flow.Edited else out
 
 
 def _names_in_code(code: Any) -> set[str]:
@@ -175,6 +199,7 @@ class Fn(Generic[P, R]):
         raw: Callable[P, R],
         *,
         in_prover: bool = True,
+        rewrite_control_flow: bool | None = None,
         examples: dict[str, Any] | None = None,
     ):
         functools.update_wrapper(self, raw)
@@ -182,6 +207,25 @@ class Fn(Generic[P, R]):
         _reject_unused_sizes(raw)
         #: Set by ``@expex.random``: the function gets an implicit PRNG key.
         self.random = False
+        #: The function that actually runs: ``raw`` with its control flow converted.
+        self._impl: Callable[..., Any] = raw
+        #: Why the control flow was not converted ("" if it was).
+        rewrite = config.rewrite_control_flow if rewrite_control_flow is None else rewrite_control_flow
+        self.convert_note = "" if rewrite else "rewrite_control_flow=False"
+        if rewrite:
+            try:
+                self._impl = _convert(raw)
+            except NotConverted as e:
+                self.convert_note = str(e)
+            except Exception as e:  # never let conversion break a working function
+                self.convert_note = f"conversion failed: {type(e).__name__}: {e}"
+        self.converted = self._impl is not raw
+        #: A method that assigns into `self` and returns nothing else: its result is the new `self`.
+        self._returns_self = str(getattr(self._impl, "__expex_self__", None)).startswith("only")
+        #: It edits its parameters: a converted caller that passes variables rebinds them.
+        self._inout = bool(getattr(self._impl, "__expex_inout__", False))
+        #: The body uses sizes by name (or annotated locals): it needs this call's sizes.
+        self._needs_sizes = bool(getattr(self._impl, "__expex_sizes__", 0))
         self.name: str = getattr(raw, "__qualname__", getattr(raw, "__name__", repr(raw)))
         self.in_prover = in_prover
         self.examples = dict(examples or {})
@@ -189,8 +233,33 @@ class Fn(Generic[P, R]):
         # what inspect.signature (and so jax.jit) sees: evaluating the raw
         # annotations would fail on size arithmetic such as f32[n] or f32[T + 1]
         self.__signature__ = self._sig
+
+        #: Sizes defined in the body: ``H = heads``.
+        self.defs = {k: Expr(v) for k, v in getattr(self._impl, "__expex_defs__", {}).items()}
+        #: Leading `assert`s on sizes in the body: constraints.
+        self._groups: list[list[Expr]] = []
+        for group in getattr(self._impl, "__expex_where__", ()):
+            try:
+                self._groups.append([Expr(w, constraint=True) for w in group])
+            except Exception:
+                self._groups.append([])
+        #: Which leading asserts are constraints (the body skips those).
+        self._lifted = {i for i, g in enumerate(self._groups) if g}
+        self._asserted = [e for g in self._groups for e in g]
+        self.where = list(self._asserted)
+
+        derived = self.defs
+
+        def derive(d: Any) -> Any:
+            if isinstance(d, DName) and d.name in derived:
+                return DExpr(derived[d.name], d.name)
+            return d
+
         #: Where the function was defined (for annotations written as text).
         self._localns = sym.caller_locals()
+        # sizes defined in the body (H = heads) are names in the annotations
+        defined = getattr(self._impl, "__expex_defs__", {})
+        self._localns.update({n: typing.TypeVar(n) for n in defined})  # type: ignore[misc]  # pyright: ignore[reportGeneralTypeIssues]
         sym.reject_slices(raw)  # f32[R:6], an old spelling of def f[R = 6]
         sym.fixed_params(raw)  # def f[R = 6]: a default or bound that is not a size raises here
         anns = _annotations(raw, self._localns)
@@ -209,6 +278,7 @@ class Fn(Generic[P, R]):
             raw_texts = sym.texts(raw)
             for k in self._pending:
                 self._unknown_in(k, raw_texts.get(k), glb, scope, names)
+        self._derive = derive
         self.params: dict[str, Param] = {}
         for name, p in self._sig.parameters.items():
             ann = anns.get(name, inspect.Parameter.empty)
@@ -220,14 +290,16 @@ class Fn(Generic[P, R]):
                 # `n: int`, `mode: str`, `cfg: Config`: configuration, not data
                 spec = StaticSpec(ann)
             spec = size_param(ann, raw) or spec  # `heads: H`: the argument is the size H
+            if self.defs:
+                spec = spec.replace_dims(derive)
             self.params[name] = Param(name, spec, p.kind, p.default)
         try:
             ret = parse(anns.get("return", inspect.Parameter.empty))
         except TypeError as e:
             raise coded(code_of(e) or "EX401", TypeError(f"{self.name}: bad return annotation: {e}")) from None
-        self.ret: Spec = ret
+        self.ret: Spec = ret.replace_dims(derive) if self.defs else ret
 
-        # Names in the signature, for validation.
+        # Names in the raw signature (before derivation), for validation.
         declared: set[str] = set()
         for name in self._sig.parameters:
             parse(anns.get(name, inspect.Parameter.empty)).names(declared)
@@ -248,8 +320,12 @@ class Fn(Generic[P, R]):
         self.input_names: set[str] = set()
         for prm in self.params.values():
             prm.spec.names(self.input_names)
-        # Int parameters may be used by name in sizes: f32[heads, D // heads]
+        # Int parameters may be used by name in sizes and constraints:
+        # -> f32[heads, D // heads], assert D % heads == 0
         used: set[str] = set()
+        for expr in [*self.defs.values(), *self.where]:
+            used |= expr.names
+        # ... and so may sizes written in the annotations, f32[D // heads]
         dims: set[str] = set()
 
         def visit(d: Any) -> Any:
@@ -261,21 +337,41 @@ class Fn(Generic[P, R]):
 
         for spec in [*(p.spec for p in self.params.values()), self.ret]:
             spec.replace_dims(visit)
-        self.static_refs = [n for n in self.static_names if n in used or n in self.size_params]
+        # ... and in annotated locals, h: f32[n + T]: bound for every call, so that they are checked
+        local = getattr(self._impl, "__expex_local_names__", ())
+        self.static_refs = [n for n in self.static_names if n in used or n in local or n in self.size_params]
         # ... and so may a method's int fields of `self`: @fn(H="heads") for self.heads
         owner = getattr(self, "_owner_cls", None)
         # (of a class that is not a dataclass, such as a Flax NNX module: its annotated attributes)
         fields = set(_struct_fields(owner) or _class_annotations(owner)) if owner is not None else set()
         self.field_refs = sorted((used - dims - set(self.static_names)) & fields)
+        # a size of the signature that only a constraint mentions: `assert D == H * K` gives K
+        declared = declared | {p.__name__ for p in getattr(self.raw, "__type_params__", ())}
+        known = declared | set(self.defs) | set(self.static_names) | set(self.field_refs)
         first = next(iter(self.params), None)
-        unknown = used - declared - set(self.static_names) - set(self.field_refs)
+        pending_owner = first in ("self", "cls") and not getattr(self, "_resolved", False)
+        if self._asserted and not pending_owner:
+            # an assert that is not about sizes after all stays an ordinary assert
+            # (e.g. `assert flag == 1` on a non-int parameter): the body checks it
+            bad = {i for i, g in enumerate(self._groups) if any(not e.names <= known for e in g)}
+            self._lifted -= bad
+            drop = [e for i in bad for e in self._groups[i]]
+            self.where = [w for w in self.where if w not in drop]
+            self._asserted = [e for e in self._asserted if e not in drop]
+            used = set().union(*(e.names for e in [*self.defs.values(), *self.where]))
+            if used:
+                self.static_refs = [n for n in self.static_names if n in used or n in self.static_refs]
+        unknown = used - declared - set(self.defs) - set(self.static_names) - set(self.field_refs)
         maybe_method = self._owner is None and first in ("self", "cls")
         if unknown and not (maybe_method and not getattr(self, "_resolved", False)):
             raise coded("EX402", TypeError(
-                f"{self.name}: {', '.join(sorted(unknown))} used in a size is "
+                f"{self.name}: {', '.join(sorted(unknown))} used in a size or a constraint is "
                 f"neither a size of the signature, nor an int parameter, nor a field of self."
             ))
         self.input_names -= set(self.static_refs) | set(self.field_refs)
+        self._avail = self.input_names | set(self.static_refs) | set(self.field_refs)
+        #: Equality constraints, each side as an expression: a size they leave open is solved.
+        self._equalities = [(w, sides) for w in self.where if (sides := _sides(w))]
         #: Invariants of the structs among the inputs: the prover may assume them.
         self.assumed: list[Any] = []
         for prm in self.params.values():
@@ -316,6 +412,8 @@ class Fn(Generic[P, R]):
                     self._unknown_in(k, text, glb, scope, self.params)
                     continue
                 spec.names(self._declared)
+                if self.defs:
+                    spec = spec.replace_dims(self._derive)
                 if k == "return":
                     self.ret = spec
                 elif k in self.params:
@@ -339,6 +437,28 @@ class Fn(Generic[P, R]):
     # ------------------------------------------------------------------ call
 
     def __call__(self, *args: P.args, **kwargs: P.kwargs) -> R:
+        __tracebackhide__ = True
+        if not self._inout:
+            return self._call(args, kwargs)
+        taken = flow._EDITS.get() == "accept"
+        token = flow._EDITS.set(None)
+        try:
+            out = self._call(args, kwargs)
+        finally:
+            flow._EDITS.reset(token)
+        return out if taken else _settled(out)
+
+    def _body(self, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
+        __tracebackhide__ = True
+        if not self._inout:
+            return self._impl(*args, **kwargs)
+        token = flow._EDITS.set("raw")  # hand the edited parameters back: `__call__` passes them on or drops them
+        try:
+            return self._impl(*args, **kwargs)
+        finally:
+            flow._EDITS.reset(token)
+
+    def _call(self, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
         __tracebackhide__ = True
         return self._direct(args, kwargs)
 
@@ -433,8 +553,9 @@ class Fn(Generic[P, R]):
         self, args: tuple[Any, ...], kwargs: dict[str, Any], env: Env | None, force: bool
     ) -> Any:
         __tracebackhide__ = True
-        if not force and not config.checked:
-            return self.raw(*args, **kwargs)
+        if not force and not config.checked and not self._needs_sizes:
+            out = self._body(args, kwargs)
+            return flow.unstack(out) if self.converted else out
         if self._lazy:
             self._resolve_owner()
         if env is None:
@@ -442,7 +563,7 @@ class Fn(Generic[P, R]):
         try:
             bound = self._sig.bind(*args, **kwargs).arguments
         except TypeError:
-            return self.raw(*args, **kwargs)  # let Python raise its own error
+            return self._body(args, kwargs)  # let Python raise its own error
         try:
             for name in self.static_refs:
                 v = bound[name] if name in bound else self.params[name].default
@@ -483,20 +604,83 @@ class Fn(Generic[P, R]):
         except Mismatch as m:
             err = messages.error(self, m, "argument", env)
             raise err from None
+        if self.where:
+            self._solve_where(env)
+            self._check_where(env, final=False)
+        # Objects this call creates are its own: updating them in place is fine
+        # even when the call itself sits inside a traced branch of the caller.
+        depth, flow._STAGE.depth = flow._STAGE.depth, 0
         try:
-            out = self.raw(*args, **kwargs)
+            ops.CALLS.stack.append((env, self))  # for checked locals, axis names, expex.size
+            try:
+                out = self._body(args, kwargs)
+            finally:
+                ops.CALLS.stack.pop()
         except Exception as e:
+            flow._STAGE.depth = depth
             if config.notes and not getattr(e, "_expex_local", None) is self:
                 messages.annotate(self, e, bound, env)
             raise
-        if self._check_ret:
+        flow._STAGE.depth = depth
+        if self.converted:
+            out = flow.unstack(out)  # lists collected by a staged loop
+        res = out.result if type(out) is flow.Edited else out
+        if self._check_ret and not (self._returns_self and res is not None):
             try:
-                self.ret.match(out, "return", env)
+                self.ret.match(res.result if type(res) is flow.Updated else res, "return", env)
                 if env.deferred:
                     resolve(env)
             except Mismatch as m:
                 raise messages.error(self, m, "return", env) from None
+            if self.where:
+                self._check_where(env, final=True)
         return out
+
+    def _solve_where(self, env: Env) -> None:
+        """Bind the one size an equality still leaves open: `assert D == H * K` gives K."""
+        for w, sides in self._equalities:
+            unbound = [n for n in w.names if n not in env.dims]
+            if len(unbound) != 1:
+                continue
+            name = unbound[0]
+            for side, other in sides:
+                if name not in side.names or name in other.names:
+                    continue
+                try:
+                    target = other(env.dims)
+                except Exception:
+                    continue
+                solve = _solve_symbolic if is_symbolic(target) else _solve
+                solved = solve(side, name, target, env.dims)
+                if solved is None and not is_symbolic(target) and _linear(side, name, env.dims):
+                    binds = ", ".join(f"{n}={env.dims[n]}" for n in sorted(w.names - {name}))
+                    raise coded("EX104", ShapeError(
+                        f"{self.name}(): no size of {name} makes the constraint `{w}` hold ({binds}).\n\n"
+                        f"    {self.signature}\n    defined at {self.location}"
+                    ))
+                if solved is not None:
+                    env.dims[name] = solved
+                    env.origin[name] = f"the constraint `{w}`"
+                break
+
+    def _check_where(self, env: Env, final: bool) -> None:
+        for w in self.where:
+            if not w.names <= env.dims.keys():
+                continue
+            if final == (w.names <= self._avail):
+                continue  # input-only constraints are checked before the call
+            try:
+                ok = bool(w(env.dims))
+            except Exception:
+                continue  # inconclusive for symbolic sizes
+            if not ok and any(is_symbolic(env.dims[n]) for n in w.names):
+                continue  # cannot be refuted for symbolic sizes
+            if not ok:
+                binds = ", ".join(f"{n}={env.dims[n]}" for n in sorted(w.names))
+                raise coded("EX104", ShapeError(
+                    f"{self.name}(): constraint `{w}` is violated ({binds}).\n\n"
+                    f"    {self.signature}\n    defined at {self.location}"
+                ))
 
     # ---------------------------------------------------------------- errors
 
@@ -531,6 +715,40 @@ class Fn(Generic[P, R]):
         except AttributeError:
             return "<unknown>"
 
+    def _local_spec(self, name: str, text: str) -> Spec | None:
+        """The spec of the annotated local ``name: <text> = ...`` that Python could not evaluate."""
+        from .annotations.expr import ExprError
+
+        glb = getattr(self.raw, "__globals__", {})
+        owner = getattr(self, "_owner_cls", None) or _enclosing_class(self.raw)  # a method: the class's sizes
+        scope = {**_scope(self.raw, self._localns, owner), **{k: typing.TypeVar(k) for k in self.defs}}  # type: ignore[misc]  # pyright: ignore[reportGeneralTypeIssues]
+        try:
+            spec = parse(sym.evaluate(text, glb, scope, list(self.params)))
+        except ExprError:
+            raise
+        except Exception:
+            spec = None
+        if spec is not None and spec.leafy:
+            return spec.replace_dims(self._derive) if self.defs else spec
+        if names := sym.dropped(text, glb, scope, list(self.params)):
+            raise coded("EX402", TypeError(
+                f"{self.name}: the annotation of the local variable `{name}` ({text}) uses "
+                f"{', '.join(sorted(names))}, which is not defined, so it could not be checked."
+            ))
+        return None
+
+    def _check_local(self, spec: Spec, value: Any, name: str, site: str, env: Env) -> None:
+        """Match an annotated local variable against this call's dimensions."""
+        __tracebackhide__ = True
+        try:
+            spec.match(value, name, env)
+            if env.deferred:
+                resolve(env)
+        except Mismatch as m:
+            e = messages.error(self, m, "local", env, site)
+            setattr(e, "_expex_local", self)
+            raise e from None
+
     def _walk(self, arguments: Any, visit: Callable[[Spec, Any, str], Any]) -> dict[str, Any]:
         out: dict[str, Any] = {}
         for name, v in arguments.items():
@@ -543,6 +761,37 @@ class Fn(Generic[P, R]):
             else:
                 out[name] = {k: spec.walk(x, k, visit) for k, x in v.items()}
         return out
+
+    # ------------------------------------------------------------------ flow
+
+    @property
+    def flow(self) -> dict[int, str]:
+        """How each converted ``if``/``while``/``for`` last ran, by line number."""
+        from .staging.flow import LOG
+
+        try:
+            code = self.raw.__code__  # type: ignore[attr-defined]
+            lines, start = inspect.getsourcelines(self.raw)
+        except (OSError, TypeError, AttributeError):
+            return {}
+        out = {}
+        prefix = code.co_filename + ":"
+        for site, how in LOG.items():
+            if site.startswith(prefix):
+                try:
+                    line = int(site[len(prefix):])
+                except ValueError:
+                    continue
+                if start <= line < start + len(lines):
+                    out[line] = how
+        return dict(sorted(out.items()))
+
+    @property
+    def converted_source(self) -> str:
+        """The control-flow-converted source, for inspection."""
+        from .staging.convert import source
+
+        return source(self.raw)
 
     # ----------------------------------------------------------------- prove
 
@@ -568,6 +817,16 @@ class Fn(Generic[P, R]):
         lines = [self.signature, f"  defined at {self.location}"]
         if self.random:
             lines.append("  options: random")
+        for k, e in self.defs.items():
+            lines.append(f"  {k} = {e}")
+        for w in self.where:
+            lines.append(f"  where {w}")
+        if self.converted:
+            lines.append("  control flow: converted")
+            for line, how in self.flow.items():
+                lines.append(f"    line {line}: {how}")
+        else:
+            lines.append(f"  control flow: not converted ({self.convert_note})")
         return "\n".join(lines)
 
     def __repr__(self) -> str:
@@ -620,6 +879,23 @@ def unwrap(f: Any) -> Any:
         if g is None:
             break
     return f
+
+
+def _sides(w: Expr) -> list[tuple[Expr, Expr]]:
+    """Both readings of an equality, `D == H * K`: (the side to solve, the side that gives its value)."""
+    t = w._tree
+    if not (isinstance(t, ast.Compare) and len(t.ops) == 1 and isinstance(t.ops[0], ast.Eq)):
+        return []
+    a, b = Expr(ast.unparse(t.left)), Expr(ast.unparse(t.comparators[0]))
+    return [(a, b), (b, a)]
+
+
+def _linear(expr: Expr, name: str, dims: dict[str, Any]) -> bool:
+    try:
+        f0, f1, f2 = (expr({**dims, name: i}) for i in range(3))
+        return bool(f2 - f1 == f1 - f0 != 0)
+    except Exception:
+        return False
 
 
 def _concrete_int(v: Any) -> Any:

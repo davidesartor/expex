@@ -94,3 +94,55 @@ def test_random_functions_are_provable():
         return noise(x)  # not itself random, but calls one
 
     assert expex.prove(caller).status == "proved"
+
+
+def test_keys_agree_between_eager_and_staged_control_flow():
+    @expex.random
+    @fn
+    def walk[T](steps: f32[T]) -> f32[T]:
+        pos = 0.0
+        out = []
+        for s in steps:
+            if s > 0:
+                pos = pos + s * jr.normal(expex.key())
+            else:
+                pos = pos - jr.uniform(expex.key())
+            out.append(pos)
+        return jnp.asarray(out)
+
+    steps = jnp.array([1.0, -1.0, 2.0, 0.5, -3.0])
+    with expex.rng(3):
+        eager = walk(steps)
+
+    @jax.jit
+    def run(steps, key):
+        with expex.rng(key):
+            return walk(steps)
+
+    staged = run(steps, jr.key(3))
+    assert jnp.allclose(eager, staged, atol=1e-6)
+    assert "scan" in "".join(walk.flow.values())
+    assert len(set(eager.tolist())) == 5
+
+
+def test_independent_random_loop_uses_vmap_with_distinct_keys():
+    @expex.random
+    @fn
+    def samples[T](x: f32[T]) -> f32[T]:
+        out = []
+        for v in x:
+            out.append(v + jr.normal(expex.key()))
+        return jnp.asarray(out)
+
+    x = jnp.zeros(6)
+    with expex.rng(1):
+        eager = samples(x)
+    staged = jax.jit(lambda x, k: _scoped(samples, k, x))(x, jr.key(1))
+    assert jnp.allclose(eager, staged, atol=1e-6)
+    assert len(set(staged.tolist())) == 6
+    assert "vmap" in "".join(samples.flow.values())
+
+
+def _scoped(f, key, *args):
+    with expex.rng(key):
+        return f(*args)

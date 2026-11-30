@@ -8,8 +8,8 @@
 
 expex is a thin layer over JAX. Declare sizes as generic parameters
 (`def f[B, T, D]`), annotate arrays with them (`x: f32[B, T, D]`), and the
-library reads those annotations: it checks every call and proves the shapes
-for every size. It is still JAX underneath: `jax.jit` and `jax.grad` work as
+library reads those annotations: it checks every call, proves the shapes for
+every size and turns plain Python loops into `lax.scan`. It is still JAX underneath: `jax.jit` and `jax.grad` work as
 usual, and a compiled call costs the same as plain `jax.jit`.
 
 Install with `pip install expex` (Python 3.14+, JAX 0.12+).
@@ -69,6 +69,7 @@ attend(): argument `k` does not match its annotation.
 
 | You write | You get | Guide |
 |---|---|---|
+| plain `if`, `while`, `for` | on traced values, become `lax.cond`, `lax.while_loop`, `lax.scan` | [Functions](docs/functions.md#plain-python-on-traced-values) |
 | `expex.prove(f)`, `pytest --expex pkg` | shapes proved for every size, also in CI | [Functions](docs/functions.md#proofs-without-data) |
 
 ## More

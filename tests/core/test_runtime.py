@@ -224,6 +224,26 @@ def test_an_unused_type_parameter_raises():
     assert e.value.code == "EX412"  # type: ignore[attr-defined]
 
 
+def test_where():
+    @fn
+    def diff[T](x: f32[T]) -> f32[T]:
+        assert T >= 2
+        return x
+
+    diff(jnp.ones(2))
+    with pytest.raises(ShapeError, match=r"constraint `T >= 2` is violated \(T=1\)"):
+        diff(jnp.ones(1))
+
+    @fn
+    def top[T, K](x: f32[T], k: f32[K]) -> f32[K]:
+        assert K <= T
+        return k
+
+    assert top(jnp.ones(3), jnp.ones(2)).shape == (2,)
+    with pytest.raises(ShapeError, match=r"constraint `K <= T` is violated \(K=6, T=3\)"):
+        top(jnp.ones(3), jnp.ones(6))
+
+
 class Params[D](NamedTuple):
     w: f32[D, D]
     b: f32[D]
@@ -469,7 +489,7 @@ def test_nested_call_chain_in_notes():
 
 
 def test_stage_hint():
-    @fn
+    @fn(rewrite_control_flow=False)
     def relu[B](x: f32[B]) -> f32[B]:
         if x.sum() > 0:
             return x
@@ -483,7 +503,7 @@ def test_stage_hint():
     assert "jnp.where(cond, a, b)" in notes
     assert "array parameters of" in notes and ": x)" in notes
 
-    @fn
+    @fn(rewrite_control_flow=False)
     def loop[B](x: f32[B], n: i32) -> f32[B]:
         for _ in range(n):  # type: ignore[call-overload]
             x = x * 2
@@ -542,6 +562,14 @@ def test_info():
 
     text = pad.info()
     assert "pad[B, T](x: f32[B, T]) -> f32[B, T + 1]" in text
+    assert "not converted (no control flow to convert)" in text
+
+    @fn
+    def diff[T](x: f32[T]) -> f32[T - 1]:
+        assert T >= 2
+        return x[1:]
+
+    assert "where T >= 2" in diff.info()
 
 
 def test_show_and_scoped_config():

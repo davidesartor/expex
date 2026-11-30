@@ -31,6 +31,8 @@ from .annotations.types import (
 from .decorators import fn, random
 from .function import Fn, config
 from .keys import key, rng, seed
+from .staging.flow import Padded, bounded
+from .staging.loops import rows, stack
 from .tools.prove import Report, prove
 from . import tools  # isort: skip
 
@@ -42,7 +44,7 @@ __all__ = [
     "Arr", "Bool", "Int", "UInt", "Float", "Complex", "Inexact", "Num",
     "Key", "Static", "Batch", "Dim",
     # inside functions
-    "key", "rng", "seed",
+    "key", "rng", "seed", "rows", "stack", "bounded", "Padded",
     # tools
     "tools", "config",
     # types and errors

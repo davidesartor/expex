@@ -278,7 +278,7 @@ def pinned(f: Fn[Any, Any], statics: dict[str, int]) -> dict[str, int]:
 
     inputs = {n for n in f.input_names if not n.startswith("*")}
     out: dict[str, int] = {}
-    for w in f.assumed:
+    for w in [*f.where, *f.assumed]:
         t = w._tree
         if not (isinstance(t, ast.Compare) and len(t.ops) == 1 and isinstance(t.ops[0], ast.Eq)):
             continue
@@ -298,7 +298,7 @@ def constraints(f: Fn[Any, Any], statics: dict[str, int]) -> tuple[list[str], li
     good, dropped = [], []
     inputs = {n for n in f.input_names if not n.startswith("*")} | statics.keys()
     made = multiples(f, statics)
-    for w in f.assumed:
+    for w in [*f.where, *f.assumed]:
         if not w.names <= inputs:
             continue
         d = divisibility(w, statics, inputs)
@@ -315,12 +315,39 @@ def constraints(f: Fn[Any, Any], statics: dict[str, int]) -> tuple[list[str], li
     return good, dropped
 
 
+def _solved_product(w: Any, statics: dict[str, int], inputs: set[str]) -> tuple[str, int | str] | None:
+    """``("D", "H")`` for ``assert D == H * K`` that gives K: D is a multiple of H."""
+    import ast
+
+    t = w._tree
+    if not (isinstance(t, ast.Compare) and len(t.ops) == 1 and isinstance(t.ops[0], ast.Eq)):
+        return None
+    for a, b in ((t.left, t.comparators[0]), (t.comparators[0], t.left)):
+        if not (isinstance(a, ast.Name) and a.id in inputs and a.id not in statics):
+            continue
+        if not (isinstance(b, ast.BinOp) and isinstance(b.op, ast.Mult)):
+            continue
+        for known, solved in ((b.left, b.right), (b.right, b.left)):
+            if not isinstance(solved, ast.Name) or solved.id in inputs or solved.id in statics:
+                continue
+            if isinstance(known, ast.Constant) and isinstance(known.value, int):
+                return (a.id, known.value) if known.value > 1 else None  # `T == 2 * K`
+            if not isinstance(known, ast.Name):
+                continue
+            if known.id in statics:
+                return (a.id, statics[known.id]) if statics[known.id] > 1 else None
+            if known.id in inputs:
+                return (a.id, known.id)
+    return None
+
+
 def multiples(f: Fn[Any, Any], statics: dict[str, int]) -> dict[str, int | str]:
     """Sizes the constraints say are multiples: ``{"K": 2}`` for ``assert K % 2 == 0``."""
     inputs = {n for n in f.input_names if not n.startswith("*")}
     out: dict[str, int | str] = {}
-    for w in f.assumed:
-        if (d := divisibility(w, statics, inputs)) is None or d[0] not in inputs:
+    for w in [*f.where, *f.assumed]:
+        d = divisibility(w, statics, inputs) or _solved_product(w, statics, inputs)
+        if d is None or d[0] not in inputs:
             continue
         name, m = d
         if isinstance(m, int):
@@ -347,7 +374,7 @@ def trace(f: Fn[Any, Any], fixed: dict[str, Any], abstract: list[str], ctx: Size
     arguments: dict[str, Any] = dict(fixed)
     for name, v in fixed.items():
         if isinstance(v, StandIn):  # its result in this trace's sizes
-            arguments[name] = StandIn(v.result, ctx)
+            arguments[name] = StandIn(v.result.replace_dims(f._derive) if f.defs else v.result, ctx)
     abstract = list(abstract)
     for name in abstract:
         arguments[name] = f.params[name].spec.abstract(ctx, name)

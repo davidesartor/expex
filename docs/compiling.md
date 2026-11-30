@@ -16,5 +16,7 @@ dropout(jnp.ones(6))                        # different on every call
 dropout(jnp.ones(6), key=jr.key(1))         # or choose the key
 ```
 
-Every `expex.key()` is a new key, and nested calls derive their own. Under `jax.jit`, pass the key: the global key is Python state and
+Every `expex.key()` is a new key. Nested calls, branches and loop iterations
+derive their own, so eager, `jit`, `scan` and `vmap` runs draw the same
+numbers. Under `jax.jit`, pass the key: the global key is Python state and
 would be frozen into the compiled function.

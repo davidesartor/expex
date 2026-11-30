@@ -15,6 +15,7 @@ def fn(
     random: bool = False,
     examples: dict[str, Any] | None = None,
     in_prover: bool = True,
+    rewrite_control_flow: bool | None = None,
 ) -> Callable[[Callable[P, R]], Fn[P, R]]: ...
 def fn(
     f: Any = None,
@@ -23,6 +24,7 @@ def fn(
     random: bool = False,
     examples: dict[str, Any] | None = None,
     in_prover: bool = True,
+    rewrite_control_flow: bool | None = None,
 ) -> Any:
     """Make a function's shape annotations real."""
     def wrap(raw: Callable[..., Any]) -> Fn[Any, Any]:
@@ -31,7 +33,7 @@ def fn(
             flags = {"random": raw.random}
             REGISTRY.discard(raw)
             raw = raw.raw
-        out = Fn(raw, in_prover=in_prover, examples=examples)
+        out = Fn(raw, in_prover=in_prover, rewrite_control_flow=rewrite_control_flow, examples=examples)
         vars(out).update(flags)
         if random:
             out.random = True

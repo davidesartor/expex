@@ -19,7 +19,8 @@ from jax import export
 from ..annotations.errors import ShapeError, StageError, code_of, coded, see
 from ..annotations.expr import Expr
 from ..annotations.spec import Unsynthesizable
-from ..function import REGISTRY, BoundFn, Fn, unwrap
+from ..annotations.dims import _solve
+from ..function import REGISTRY, BoundFn, Fn, _linear, _sides, unwrap
 from . import trace
 from .trace import PRIMES, iter_eqns, source_of
 
@@ -107,6 +108,26 @@ def _fmt(shape: tuple[Any, ...]) -> str:
     return "[" + ", ".join(map(str, shape)) + "]"
 
 
+def _hold(f: Fn[Any, Any], sizes: dict[str, int]) -> bool:
+    """Do the constraints hold at these sizes? An equality that gives a size (`D == H * K`) must have a solution."""
+    env = dict(sizes)
+    for w in [*f.where, *f.assumed]:
+        missing = w.names - env.keys()
+        if not missing:
+            if not bool(w(env)):
+                return False
+        elif len(missing) == 1:
+            (name,) = missing
+            for side, other in _sides(w):
+                if name in side.names and name not in other.names and _linear(side, name, env):
+                    solved = _solve(side, name, other(env), env)
+                    if solved is None:
+                        return False
+                    env[name] = solved
+                    break
+    return True
+
+
 def _concrete_sizes(
     f: Fn[Any, Any], attempt: int, statics: dict[str, int]
 ) -> dict[str, int] | None:
@@ -124,7 +145,7 @@ def _concrete_sizes(
             sizes = {n: rng.randint(1, 12) for n in names}
         try:
             env = {**sizes, **statics}
-            if all(bool(w(env)) for w in f.assumed if w.names <= env.keys()):
+            if _hold(f, env):
                 return sizes
         except Exception:
             continue
@@ -231,7 +252,7 @@ def _prove_fn(f: Fn[Any, Any], examples: dict[str, Any] | None) -> Report:
             if r.status == FAILED:
                 break
     if skipped == len(cases):
-        return Report(f, UNCHECKED, "no combination of the values tried satisfies the constraints.", code="EX703")
+        return Report(f, UNCHECKED, "no combination of the values tried satisfies the leading asserts.", code="EX703")
     worst.cases = len(cases) - skipped
     if dropped and worst.status == PROVED:
         worst.notes.append(
@@ -244,7 +265,7 @@ def _prove_fn(f: Fn[Any, Any], examples: dict[str, Any] | None) -> Report:
 def _pinned(f: Fn[Any, Any], statics: dict[str, int]) -> dict[str, int]:
     """Sizes a leading assert fixes from static ints: ``{"P": 63}`` for ``assert P == 3 * (1 + 2 * self.deg)``."""
     out: dict[str, int] = {}
-    for w in f.assumed:
+    for w in [*f.where, *f.assumed]:
         tree = w._tree
         if not (isinstance(tree, ast.Compare) and isinstance(tree.ops[0], ast.Eq)):
             continue
@@ -263,7 +284,7 @@ def _pinned(f: Fn[Any, Any], statics: dict[str, int]) -> dict[str, int]:
 def _admissible(f: Fn[Any, Any], statics: dict[str, int]) -> bool:
     """Do the static ints satisfy the leading asserts that mention only them?"""
     try:
-        return all(bool(w(statics)) for w in f.assumed if w.names <= statics.keys())
+        return all(bool(w(statics)) for w in [*f.where, *f.assumed] if w.names <= statics.keys())
     except Exception:
         return True  # cannot tell here: the trace will
 
@@ -326,7 +347,10 @@ def _prove_case(
             return Report(f, FAILED, _full(shown), notes=[f"confirmed at sizes {at}."], code=code_of(shown))
         hint = ""
         if sym_err is None:
-            hint = "\nThe function is fine for symbolic sizes but not for these."
+            hint = (
+                "\nThe function is fine for symbolic sizes but not for these. If it is not "
+                "meant to support them, say so with an `assert` at the top of the body."
+            )
         return Report(
             f, ERROR,
             f"the function raised while being traced on abstract inputs ({at}):\n"
@@ -447,7 +471,7 @@ def _witness_sizes(f: Fn[Any, Any], pins: dict[str, int], statics: dict[str, int
     sizes = {**base, **{k: v for k, v in pins.items() if k in base or k in f.input_names}}
     try:
         env = {**sizes, **statics}
-        if not all(bool(w(env)) for w in f.assumed if w.names <= env.keys()):
+        if not _hold(f, env):
             return None
     except Exception:
         return None

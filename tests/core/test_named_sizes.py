@@ -20,7 +20,7 @@ def rows_sum[R = 6](x: f32[R, 7]) -> f32[R]:
 
 @fn
 def board[B, Rows = 6, Cols = 7](x: f32[B, Rows, Cols]) -> f32[B, Cols]:
-    empty = jnp.zeros(x.shape[1:])
+    empty = jnp.zeros((Rows, Cols))  # sizes
     return (x + empty).sum(1)
 
 
@@ -55,12 +55,26 @@ def test_the_three_spellings():
     assert a.__type_params__[1].__default__ == 6 and a.__type_params__[1].has_default()
 
 
-def test_fixed_sizes_beside_a_free_one():
+def test_the_body_uses_it_as_a_size():
     x = jnp.arange(2 * 6 * 7.0).reshape(2, 6, 7)
     assert jnp.allclose(board(x), x.sum(1))
     assert jax.jit(board)(x).shape == (2, 7)
     with pytest.raises(ShapeError, match="axis 2 should be Cols, which is fixed at 7, but is 8"):
         board(jnp.ones((2, 6, 8)))
+
+
+def test_nested_functions_and_local_annotations_see_it():
+    @fn
+    def f[R = 6, C = 7](x: f32[R, C]) -> f32[R]:
+        h: f32[R, C] = x * 2
+
+        def row_total(r):
+            return r.sum() + jnp.zeros(()) * R
+
+        return jax.vmap(row_total)(h)
+
+    assert f(jnp.ones((6, 7))).tolist() == [14.0] * 6
+    assert expex.prove(f).ok
 
 
 def test_arithmetic_on_a_fixed_size():
@@ -70,7 +84,7 @@ def test_arithmetic_on_a_fixed_size():
 
     @fn
     def mix[T, R = 6](x: f32[T, R]) -> f32[T + R]:
-        return jnp.concatenate([x[:, 0], jnp.zeros(x.shape[1])])
+        return jnp.concatenate([x[:, 0], jnp.zeros(R)])
 
     assert pad.signature == "pad[R = 6](x: f32[R]) -> f32[R + 1]"
     assert pad(jnp.ones(6)).shape == (7,) and mix(jnp.ones((3, 6))).shape == (9,)
@@ -145,7 +159,7 @@ def test_dim_classes_keep_working_alongside():
 
     @fn
     def f[H, W = 4](img: f32[H, W, RGB]) -> f32[H, W]:
-        return img.mean(2) + jnp.zeros(img.shape[1])
+        return img.mean(2) + jnp.zeros(W)
 
     assert f(jnp.ones((2, 4, 3))).shape == (2, 4)
     with pytest.raises(ShapeError, match="axis 2 should be RGB, which is fixed at 3, but is 4"):
@@ -166,7 +180,7 @@ class Board[Rows = 6, Cols = 7]:
 
     @fn
     def empty(self) -> i32[Rows, Cols]:
-        return jnp.zeros_like(self.cells)
+        return jnp.zeros((Rows, Cols), jnp.int32)
 
 
 class Pair[N = 3](NamedTuple):

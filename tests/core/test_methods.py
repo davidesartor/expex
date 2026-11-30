@@ -25,6 +25,11 @@ class Linear[I, O]:
     def wrong[B](self, x: f32[B, I]) -> f32[B, I]:
         return x @ self.w.T
 
+    @fn
+    def first_two(self, x: f32[I]) -> f32[2]:  # type: ignore[valid-type]
+        assert I >= 2
+        return x[:2]
+
 
 def test_self_fields_bind_the_class_dimensions():
     lin = Linear(jnp.ones((5, 3)), jnp.zeros(5))
@@ -45,6 +50,7 @@ def test_methods_are_proved_without_an_instance():
     assert expex.prove(Linear.__call__).status == "proved"
     r = expex.prove(Linear.wrong)
     assert r.status == "failed" and "returned     f32[B, O]" in r.detail
+    assert expex.prove(Linear.first_two).status == "proved"
     # and with one
     lin = Linear(jnp.ones((5, 3)), jnp.zeros(5))
     assert expex.prove(lin.__call__).status == "proved"

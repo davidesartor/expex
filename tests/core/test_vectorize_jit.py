@@ -9,6 +9,7 @@ import functools
 
 import jax
 import jax.numpy as jnp
+import jax.random as jr
 
 import expex
 from expex import ShapeError, Static, f32, fn
@@ -28,6 +29,35 @@ def test_checks_run_once_per_trace_under_jax_jit():
     assert len(calls) == 1
     with pytest.raises(ShapeError):
         step(jnp.ones(3, jnp.int32), 0.5, 2)
+
+
+def test_print_works_under_jit(capfd):
+    @jax.jit
+    @fn
+    def show[N](x: f32[N]) -> f32[N]:
+        print("x =", x)
+        return x * 2
+
+    show(jnp.arange(3.0))
+    jax.effects_barrier()
+    assert "x = [0. 1. 2.]" in capfd.readouterr().out
+
+
+def test_rows_chunk_runs_like_lax_map():
+    @fn
+    def f[N, D](xs: f32[N, D], chunk: Static[int]) -> f32[N]:
+        out = []
+        for x in expex.rows(xs, chunk=chunk):
+            out.append(jnp.tanh(x).sum())
+        return jnp.asarray(out)
+
+    xs = jr.normal(jr.key(0), (7, 3))
+    ref = jnp.tanh(xs).sum(-1)
+    assert jnp.allclose(f(xs, 1), ref)
+    assert jnp.allclose(jax.jit(lambda v: f(v, 1))(xs), ref)
+    assert "lax.map in chunks of 1" in "".join(f.flow.values())
+    assert jnp.allclose(jax.jit(lambda v: f(v, 3))(xs), ref, atol=1e-6)
+    assert "lax.map in chunks of 3" in "".join(f.flow.values())
 
 
 class Poly[*B, K](__import__("typing").NamedTuple):

@@ -15,8 +15,13 @@ if TYPE_CHECKING:
     from ..function import Fn
 
 
-def error(f: Fn[Any, Any], m: Mismatch, role: str, env: Env) -> Exception:
-    if role == "argument":
+def error(f: Fn[Any, Any], m: Mismatch, role: str, env: Env, site: str = "") -> Exception:
+    if role == "local":
+        top = m.path.split(".")[0].split("[")[0]
+        head = f"{f.name}(): local variable `{top}` does not match its annotation."
+        declared = f"{m.path}: {m.spec}"
+        got = "assigned"
+    elif role == "argument":
         top = m.path.split(".")[0].split("[")[0]
         head = f"{f.name}(): argument `{top}` does not match its annotation."
         declared = f"{m.path}: {m.spec}"
@@ -41,13 +46,16 @@ def error(f: Fn[Any, Any], m: Mismatch, role: str, env: Env) -> Exception:
     suggestion = hint(f, m, role, env)
     if suggestion:
         lines += ["", f"    Hint: {suggestion}"]
+    if site:
+        text = linecache.getline(*_split_site(site)).strip()
+        lines += ["", f"    at {site}" + (f"\n    > {text}" if text else "")]
     lines += ["", f"    {f.signature}", f"    defined at {f.location}"]
     if getattr(m, "stage", False):
         return coded("EX202", StageError("\n".join(lines)))
     return coded(_CODES[role], ShapeError("\n".join(lines)))
 
 
-_CODES = {"argument": "EX101", "return": "EX102"}
+_CODES = {"argument": "EX101", "return": "EX102", "local": "EX103"}
 
 
 def hint(f: Fn[Any, Any], m: Mismatch, role: str, env: Env) -> str:
@@ -97,6 +105,10 @@ def hint(f: Fn[Any, Any], m: Mismatch, role: str, env: Env) -> str:
 def annotate(f: Fn[Any, Any], e: Exception, bound: dict[str, Any], env: Env) -> None:
     try:
         _stage_hint(e, f)
+        if isinstance(e, NameError):
+            _size_hint(e, f, env)
+        elif isinstance(e, TypeError) and not f.converted:
+            _type_param_hint(e, f)
         args = ", ".join(
             f"{n}: {describe(v)}" for n, v in bound.items() if f.params[n].spec.leafy
         )
@@ -108,12 +120,90 @@ def annotate(f: Fn[Any, Any], e: Exception, bound: dict[str, Any], env: Env) -> 
         pass
 
 
+def _type_param_hint(e: TypeError, f: Fn[Any, Any]) -> None:
+    """A type parameter used as a size in a body that is not converted: there it is a ``TypeVar``."""
+    import re
+    import typing
+
+    raw = f.raw
+    code = getattr(raw, "__code__", None)
+    if code is None or getattr(e, "_expex_hint", False):
+        return
+    tb, in_body = e.__traceback__, False
+    while tb is not None and not in_body:
+        in_body, tb = tb.tb_frame.f_code is code, tb.tb_next
+    if not in_body:
+        return
+    params = []  # the type parameters the body reads: its own, and its class's
+    for name, cell in zip(code.co_freevars, getattr(raw, "__closure__", None) or ()):
+        try:
+            if isinstance(cell.cell_contents, (typing.TypeVar, typing.TypeVarTuple)):
+                params.append(name)
+        except ValueError:  # an empty cell
+            pass
+    text = str(e)
+    named = [n for n in params if re.search(rf"\b{re.escape(n)}\b", text)]
+    if not (named or (params and "TypeVar" in text)):
+        return
+    name = (named or params)[0]
+    setattr(e, "_expex_hint", True)
+    why = f.convert_note or "it is not converted"
+    coded_note(
+        "EX406", e,
+        f"expex: {name} is a size of {f.name}(), but the body cannot use it by name because "
+        f"{why}: there, {name} is the type parameter itself, not its size.",
+    )  # fmt: skip
+
+
+def _size_hint(e: NameError, f: Fn[Any, Any], env: Env) -> None:
+    """A size used by name outside the function it belongs to: in a helper defined elsewhere."""
+    name = getattr(e, "name", None)
+    if not name or getattr(e, "_expex_hint", False):
+        return
+    raw = f.raw
+    sizes = {*env.dims, *env.vars, *f.defs}
+    sizes |= {p.__name__ for p in getattr(raw, "__type_params__", ())}
+    if name not in sizes:
+        return
+    tb = e.__traceback__
+    while tb is not None and tb.tb_next is not None:
+        tb = tb.tb_next
+    if tb is None:
+        return
+    code = tb.tb_frame.f_code
+    setattr(e, "_expex_hint", True)
+    if code is getattr(f._impl, "__code__", None) or code is getattr(raw, "__code__", None):
+        why = f.convert_note or "it is not converted"
+        coded_note(
+            "EX406", e,
+            f"expex: {name} is a size of {f.name}(), declared in its annotations, but the body "
+            f"cannot use it by name because {why}.",
+        )  # fmt: skip
+        return
+    helper = getattr(code, "co_qualname", code.co_name)
+    coded_note(
+        "EX405", e,
+        f"expex: {name} is a size of {f.name}(), but `{helper}` ({code.co_filename}:{tb.tb_lineno}) "
+        f"is defined outside {f.name}(), so it does not see {f.name}()'s sizes.\n"
+        f"    - define `{helper}` inside {f.name}(): a nested function sees the sizes of the call\n"
+        f"    - or decorate it with @expex.fn and annotate its arguments with {name}",
+    )  # fmt: skip
+
+
 def _is_np(dtype: Any) -> bool:
     try:
         np.dtype(dtype)
     except TypeError:
         return False
     return True
+
+
+def _split_site(site: str) -> tuple[str, int]:
+    fname, _, line = site.rpartition(":")
+    try:
+        return fname, int(line)
+    except ValueError:
+        return site, 0
 
 
 _PKG_DIRS = (os.path.dirname(os.path.abspath(jax.__file__)), os.path.dirname(os.path.abspath(__file__)))

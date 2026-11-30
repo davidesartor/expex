@@ -81,6 +81,15 @@ def test_derived_dims():
     assert r.status == "failed" and "T + 1" in r.detail
 
 
+def test_where_is_assumed():
+    @fn
+    def pairs[T, P](x: f32[T]) -> f32[P]:
+        assert T >= 2
+        return x[1:] - x[:-1]
+
+    assert status(pairs) == "proved"
+
+
 def test_call_sites_are_proved_too():
     @fn
     def inner[N](a: f32[N], b: f32[N]) -> f32[N]:
@@ -131,7 +140,8 @@ def test_plain_python_parameters_are_static_and_get_automatic_examples():
 
     @fn
     def split[T, D](x: f32[T, D], heads: int, flip: bool, how: Literal["a", "b"], mode: Mode, cfg: Cfg) -> f32[heads, T]:
-        y = jnp.broadcast_to(x.sum(-1), (heads, x.shape[0]))
+        assert D % heads == 0
+        y = x.reshape(x.shape[0], heads, x.shape[1] // heads).sum(-1).T
         return -y if flip else y * cfg.scale
 
     for name in ("heads", "flip", "how", "mode", "cfg"):
@@ -149,13 +159,21 @@ def test_failure_names_the_static_case():
     assert r.status == "failed" and "with n=1:" in r.detail
 
 
-def test_a_reshape_wrong_for_some_sizes_is_an_error():
+def test_reshape_needs_its_constraint():
     def heads[B, D](x: f32[B, D], n: Static[int] = 2) -> f32[B, D]:
         b, d = x.shape
         return x.reshape(b, n, d // n).reshape(b, d)
 
-    # wrong for odd D, and the prover says so
-    assert prove(fn(heads)).status == "error"
+    # Without the constraint the function is wrong for odd D, and the prover says so.
+    r = prove(fn(heads))
+    assert r.status == "error" and "assert" in r.detail
+    # With it, the reshape is provably size-preserving.
+    def heads_even[B, D](x: f32[B, D], n: Static[int] = 2) -> f32[B, D]:
+        assert D % 2 == 0
+        b, d = x.shape
+        return x.reshape(b, n, d // n).reshape(b, d)
+
+    assert status(fn(heads_even)) == "proved"
 
 
 def test_reshape_is_validated_symbolically():
@@ -166,6 +184,18 @@ def test_reshape_is_validated_symbolically():
         return x.reshape(b, d + 1)
 
     assert status(grow) in ("error", "failed")
+
+
+def test_spot_check_when_symbolic_trace_is_inconclusive():
+    @fn
+    def branchy[T](x: f32[T]) -> f32[T]:
+        if x.shape[0] + 1 == 7:  # no constraint JAX takes says when this holds
+            return x * 2
+        return x
+
+    r = prove(branchy)
+    assert r.status == "spot-checked" and r.ok
+    assert "could not be proved for all sizes" in r.detail
 
 
 def test_a_comparison_of_sizes_is_proved_region_by_region():
@@ -202,9 +232,16 @@ def test_size_one_is_tried():
 
     assert status(diff_max) == "error"
 
+    @fn
+    def diff_max2[T](x: f32[T]) -> f32:
+        assert T >= 2
+        return jnp.max(x[1:] - x[:-1])
+
+    assert status(diff_max2) == "proved"
+
 
 def test_untraceable_function_is_an_error_with_hint():
-    @fn
+    @fn(rewrite_control_flow=False)
     def relu[B](x: f32[B]) -> f32[B]:
         if x.sum() > 0:
             return x
@@ -349,11 +386,13 @@ def test_format_reports():
 def test_sizes_can_refer_to_static_arguments():
     @fn(examples={"heads": [1, 2, 4]})
     def split[T, D](x: f32[T, D], heads: Static[int]) -> f32[heads, T, D // heads]:
+        assert D % heads == 0
         t, d = x.shape
-        return x[:, : d // heads * heads].reshape(t, heads, d // heads).transpose(1, 0, 2)
+        return x.reshape(t, heads, d // heads).transpose(1, 0, 2)
 
     assert split(jnp.ones((5, 8)), 4).shape == (4, 5, 2)
-    assert split(jnp.ones((5, 8)), 3).shape == (3, 5, 2)
+    with pytest.raises(expex.ShapeError, match=r"constraint `D % heads == 0` is violated \(D=8, heads=3\)"):
+        split(jnp.ones((5, 8)), 3)
     r = prove(split)
     assert r.status == "proved" and r.cases == 3, r
 

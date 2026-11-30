@@ -20,7 +20,7 @@ PAGE = ROOT / "docs" / "errors.md"
 # The exceptions a `raise` in expex must give a code (with `coded("EX...", Error(...))`).
 CHECKED = {
     "ShapeError", "StageError", "TypeError", "ValueError", "AttributeError", "IndexError", "KeyError",
-    "LookupError", "NameError", "RuntimeError", "DimError", "ExprError",
+    "LookupError", "NameError", "RuntimeError", "DimError", "ExprError", "_CannotLower",
 }  # fmt: skip
 
 # Raises that never reach a user: Python protocols (``__getattr__``, ``__getitem__``),
@@ -28,10 +28,14 @@ CHECKED = {
 INTERNAL = {
     ("annotations/sym.py", "AttributeError"): "a namespace's __getattr__",
     ("annotations/sym.py", "KeyError"): "a namespace lookup, caught",
+    ("staging/loops.py", "IndexError"): "rows.__getitem__ ends iteration (Python's protocol)",
+    ("staging/loops.py", "_CannotLower"): "caught: the loop is unrolled instead",
+    ("staging/flow.py", "IndexError"): "a full `bounded` list, as Python's own containers raise",
+    ("staging/flow.py", "NameError"): "an undefined variable's __bool__: the converter deletes those first",
 }
 
 # Raised by code whose feature is not released yet: no section until it is.
-LATER = {'EX302', 'EX403', 'EX702', 'EX703', 'EX706'}
+LATER = {'EX302', 'EX706'}
 DOCUMENTED = [c for c in CODES if c not in LATER]
 
 
@@ -62,7 +66,7 @@ def test_section_example_raises_its_code(code, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)  # some examples save files
     prelude = _blocks(PAGE.read_text().split("<a id=")[0])[0]
     section = _sections()[code]
-    path = tmp_path / f"example_{code.lower()}.py"  # a file
+    path = tmp_path / f"example_{code.lower()}.py"  # a file: @fn reads the source it converts
     path.write_text(prelude + "\n" + _blocks(section)[0])
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
