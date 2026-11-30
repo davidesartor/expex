@@ -45,9 +45,10 @@ def attend[T, S, H, K](q: f32[T, H * K], k: f32[S, H * K], v: f32[S, H * K], hea
     return jnp.einsum("hts,shk->thk", weights, vh).reshape(q.shape)
 ```
 
-A wrong call, with `q: f32[2, 3, 4]` and `k: f32[5, 3, 4]`, raises a `ShapeError`
-that says which axis is wrong and where its size came from, with a code
-(`e.code == "EX101"`):
+`heads: H` makes the argument the size `H`, and `K` is solved from each `H * K`
+axis. A wrong call, with `q: f32[3, 4]`, `k: f32[5, 6]` and `heads=2`, raises a
+`ShapeError` that says which axis is wrong and where its size came from, with a
+code (`e.code == "EX101"`) and a link to its section in [docs/errors.md](docs/errors.md):
 
 ```
 attend(): argument `k` does not match its annotation.
@@ -61,3 +62,7 @@ attend(): argument `k` does not match its annotation.
     defined at example.py:2
   see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex101
 ```
+
+## More
+
+[errors](docs/errors.md) by code
