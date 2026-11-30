@@ -117,7 +117,18 @@ def test_checks_run_once_per_trace_under_jax_jit():
 
 
 def test_fn_options():
-    @fn(random=True, vectorize=True)
+    calls = []
+
+    @fn(jit=True)
+    def tile[N](x: f32[N], n: int, lr: float) -> f32[N * n]:
+        calls.append(1)
+        return jnp.tile(x, n) * lr
+
+    tile(jnp.ones(3), 2, 0.1)
+    tile(jnp.ones(3), 2, 0.5)
+    assert len(calls) == 1 and expex.prove(tile).ok
+
+    @fn(jit=True, random=True, vectorize=True)
     def noise[D](x: f32[D]) -> f32[D]:
         return x + jr.normal(expex.key(), x.shape)
 
@@ -125,10 +136,32 @@ def test_fn_options():
     assert a.shape == (2, 3) and not jnp.allclose(a[0], a[1])
     assert not jnp.allclose(a, noise(jnp.zeros((2, 3))))
 
+    @fn(remat="dots", jit=True)
+    def layer[B, D](x: f32[B, D], w: f32[D, D], depth: int) -> f32[B, D]:
+        for _ in range(depth):
+            x = jnp.tanh(x @ w)
+        return x
+
+    def loss(w):
+        return layer(jnp.ones((4, 8)), w, 3).sum()
+
+    g = jax.grad(loss)(jnp.eye(8) * 0.5)
+    plain = jax.grad(lambda w: jnp.tanh(jnp.tanh(jnp.tanh(jnp.ones((4, 8)) @ w) @ w) @ w).sum())(jnp.eye(8) * 0.5)
+    assert jnp.allclose(g, plain, atol=1e-6) and expex.prove(layer).ok
+
+    @fn(jit=True, donate="state")
+    def step[N](state: f32[N], grad: f32[N]) -> f32[N]:
+        return state - 0.1 * grad
+
+    assert step(jnp.ones(3), jnp.ones(3)).tolist() == pytest.approx([0.9] * 3)
+    with pytest.raises(TypeError, match="does not apply with jit=False"):
+        fn(jit=False, donate="x")(lambda x: x)
+    with pytest.raises(ValueError, match="remat must be"):
+        fn(remat="sometimes")(lambda x: x)
+
 
 def test_print_works_under_jit(capfd):
-    @jax.jit
-    @fn
+    @fn(jit=True)
     def show[N](x: f32[N]) -> f32[N]:
         print("x =", x)
         return x * 2
@@ -223,3 +256,69 @@ def test_methods_can_name_their_own_class():
     with pytest.raises(ShapeError, match=r"declared  return.c: f32\[\*B, K\]"):
         p.bad()
     assert expex.prove(Poly.zeros).status == "proved"
+
+
+def test_tx_jit_reads_static_arguments_from_the_signature():
+    calls = []
+
+    @fn(jit=True)
+    def tile[N](x: f32[N], n: int, lr: float, mode: str = "a") -> "f32[N * n]":  # quoted forward reference
+        calls.append(1)
+        return jnp.tile(x, n) * lr
+
+    assert tile(jnp.ones(3), 2, 0.1).shape == (6,)
+    tile(jnp.ones(3), 2, 0.5)  # a float is traced: no retrace
+    assert len(calls) == 1
+    tile(jnp.ones(3), 3, 0.5)  # an int is static
+    assert len(calls) == 2
+    assert expex.prove(tile).ok
+
+    @expex.fn(jit=True)
+    def scaled[N](x: f32[N], k: Static[float]) -> f32[N]:  # Static[...] forces static
+        calls.append(2)
+        return x * k
+
+    scaled(jnp.ones(2), 1.0)
+    scaled(jnp.ones(2), 2.0)
+    assert calls.count(2) == 2
+
+
+def test_tx_jit_gives_random_functions_a_fresh_key():
+    @fn(jit=True, random=True)
+    def noise[D](x: f32[D]) -> f32[D]:
+        return x + jr.normal(expex.key(), x.shape)
+
+    assert not jnp.allclose(noise(jnp.zeros(2)), noise(jnp.zeros(2)))
+    assert jnp.allclose(noise(jnp.zeros(2), key=jr.key(0)), noise(jnp.zeros(2), key=jr.key(0)))
+
+
+def test_donate_auto_donates_what_the_call_site_reassigns():
+    @fn(jit=True, donate="auto")
+    def step[N](state: f32[N], grad: f32[N], lr: float = 0.1) -> f32[N]:
+        return state - lr * grad
+
+    def variants(f=step):  # the donation sets that have been compiled
+        (auto,) = f._jitted.jits.values()
+        return sorted(k for k, v in auto.compiled.items() if v._cache_size())
+
+    state, g = jnp.ones(64), jnp.ones(64)
+    old = state
+    state = step(state, g)  # `old` still holds the input: not donated
+    assert variants() == [()] and float(old[0]) == 1.0
+    del old
+    state = step(state, g)  # reassigned, held by nothing else: donated
+    assert variants() == [(), ("state",)]
+    other = step(state, g)  # not reassigned: not donated
+    assert float(state[0]) == pytest.approx(0.8) and other.shape == (64,)
+
+    @fn(jit=True, donate="auto")
+    def both[N](state: f32[N], grad: f32[N]) -> tuple[f32[N], f32]:
+        return state - grad, grad.sum()
+
+    s = jnp.ones(8)
+    s, total = both(s, grad=jnp.ones(8))  # tuple targets work too
+    assert variants(both) == [("state",)] and float(total) == 8.0
+    s = both(state=s, grad=jnp.ones(8))[0]  # by keyword: `s` is passed as `state` and reassigned
+    assert variants(both) == [("state",)]
+    kept = both(state=s, grad=jnp.ones(8))  # not reassigned
+    assert variants(both) == [(), ("state",)] and kept[1] == 8.0

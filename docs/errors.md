@@ -86,6 +86,7 @@ from expex import f32, i32, Static
 
 | Code | Error |
 |---|---|
+| [EX801](#ex801) | An invalid decorator option |
 | [EX802](#ex802) | `@expex.random` above `@jax.jit` |
 | [EX803](#ex803) | `expex.config` has no such setting |
 
@@ -308,8 +309,7 @@ def clip(v):  # a plain helper: its `if` is Python's
         return 1.0
     return v
 
-@jax.jit
-@expex.fn
+@expex.fn(jit=True)
 def squash(x: f32) -> f32:
     return clip(x)
 
@@ -360,7 +360,8 @@ EX202 tile(): `times` sets a size, so it must be known when the function is trac
   see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex202
 ```
 
-**Fix.** Mark the parameter static: `jax.jit(tile, static_argnames="times")`.
+**Fix.** Mark the parameter static: `jax.jit(tile, static_argnames="times")`, or use
+`@expex.fn(jit=True)`, which reads the static parameters from the signature.
 
 <a id="ex203"></a>
 
@@ -402,8 +403,7 @@ A traced `if` runs both branches and selects the results, so every variable it
 sets must have the same type, shape and dtype in both branches.
 
 ```python
-@jax.jit
-@expex.fn
+@expex.fn(jit=True)
 def head[N](x: f32[N]) -> f32:
     if x.sum() > 0:
         y = x
@@ -418,7 +418,7 @@ except expex.StageError as e:
 ```
 
 ```
-EX204 `y` has shape f32[3] in one branch of the traced `if` at example.py:4 and f32[1] in the other.
+EX204 `y` has shape f32[3] in one branch of the traced `if` at example.py:3 and f32[1] in the other.
     Both branches must give it the same shape and dtype.
   see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex204
 ```
@@ -435,8 +435,7 @@ values, or a `for` whose number of iterations is traced), so the length of the
 list would depend on the data.
 
 ```python
-@jax.jit
-@expex.fn
+@expex.fn(jit=True)
 def positives(x: f32) -> f32:
     ys = []
     if x > 0:
@@ -450,7 +449,7 @@ except expex.StageError as e:
 ```
 
 ```
-EX205 `ys` has 1 item in one branch of the traced `if` at example.py:5 and 0 in the other, so the list's length would depend on data.
+EX205 `ys` has 1 item in one branch of the traced `if` at example.py:4 and 0 in the other, so the list's length would depend on data.
     Append in both branches, or append once and select the value: ys.append(jnp.where(cond, a, b)).
   see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex205
 ```
@@ -470,8 +469,7 @@ iterations is traced) and used after it: if the loop runs zero times it has no
 value. (A number or an array first assigned in the loop starts as zeros.)
 
 ```python
-@jax.jit
-@expex.fn
+@expex.fn(jit=True)
 def grow(x: f32) -> f32:
     while x < 10:
         x = x * 2
@@ -486,7 +484,7 @@ except expex.StageError as e:
 ```
 
 ```
-EX206 `how` is first assigned inside the traced `while` at example.py:4 and used after it. Give it a value before the loop.
+EX206 `how` is first assigned inside the traced `while` at example.py:3 and used after it. Give it a value before the loop.
   see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex206
 ```
 
@@ -502,8 +500,7 @@ a traced loop. Only arrays can change from one iteration of a compiled loop to
 the next.
 
 ```python
-@jax.jit
-@expex.fn
+@expex.fn(jit=True)
 def halvings(x: f32) -> f32:
     steps = "none"
     while x > 1:
@@ -518,7 +515,7 @@ except expex.StageError as e:
 ```
 
 ```
-EX207 `steps` (str 'none') changes inside the traced `while` at example.py:5; only arrays can change in a traced loop.
+EX207 `steps` (str 'none') changes inside the traced `while` at example.py:4; only arrays can change in a traced loop.
   see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex207
 ```
 
@@ -532,8 +529,7 @@ compute it outside the loop.
 `range(start, stop, step)` is given a traced step in an `@expex.fn` body.
 
 ```python
-@jax.jit
-@expex.fn
+@expex.fn(jit=True)
 def every[N](x: f32[N], step: i32) -> f32:
     total = 0.0
     for i in range(0, N, step):
@@ -566,8 +562,7 @@ once per iteration or branch.
 class Counter:
     positive = 0
 
-@jax.jit
-@expex.fn
+@expex.fn(jit=True)
 def count(x: f32) -> f32:
     seen = Counter()
     if x > 0:
@@ -741,13 +736,6 @@ would be dropped.
 statement `clear(board)` rebinds `board`, and the error is raised only where the
 update leaves converted code. Values that do change in place (NumPy arrays,
 lists, plain objects) are updated as written and raise nothing.
-
-
-
-
-
-
-
 
 <a id="ex221"></a>
 
@@ -1292,6 +1280,29 @@ EX705 cannot prove 42: expected an @fn function, a module or a name
 
 ## 8xx · Decorators and settings
 
+<a id="ex801"></a>
+
+### EX801 · An invalid decorator option
+
+An `@expex.fn` option is invalid: an option that needs another (`donate=`
+with `jit=False`) or an unknown `remat` policy.
+
+```python
+try:
+    @expex.fn(jit=False, donate="x")
+    def step[D](x: f32[D]) -> f32[D]:
+        return x + 1
+except TypeError as e:
+    print(e.code, e)
+```
+
+```
+EX801 @expex.fn(donate=...) does not apply with jit=False
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex801
+```
+
+**Fix.** The message says what to write instead: here drop `jit=False`, or `donate=`.
+
 <a id="ex802"></a>
 
 ### EX802 · `@expex.random` above `@jax.jit`
@@ -1311,11 +1322,12 @@ except TypeError as e:
 ```
 
 ```
-EX802 @expex.random must go under @jax.jit / @jax.checkpoint (inside it would be compiled once and repeat): put it directly on the @expex.fn function.
+EX802 @expex.random must go under @jax.jit / @jax.checkpoint (inside it would be compiled once and repeat): put it directly on the @expex.fn function, or use @expex.fn(jit=True, random=True).
   see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex802
 ```
 
-**Fix.** Put it directly on the `@expex.fn` function, under `@jax.jit`.
+**Fix.** Put it directly on the `@expex.fn` function, under `@jax.jit`, or use
+`@expex.fn(jit=True, random=True)`.
 
 <a id="ex803"></a>
 

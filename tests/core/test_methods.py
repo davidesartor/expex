@@ -1,5 +1,6 @@
 """Methods: ``self``'s annotated fields are checked and its dims are shared."""
 
+import os
 from dataclasses import dataclass, field
 
 import pytest
@@ -94,3 +95,14 @@ def test_stacked_model():
     broken = MLP(Linear(jnp.ones((8, 3)), jnp.zeros(8)), Linear(jnp.ones((2, 7)), jnp.zeros(2)))
     with pytest.raises(ShapeError, match="H is 8"):
         broken(jnp.ones((4, 3)))
+
+
+def test_compile_cache(tmp_path):
+    old = jax.config.jax_compilation_cache_dir
+    try:
+        path = expex.compile_cache(str(tmp_path / "cache"), min_compile_seconds=0.0)
+        assert os.path.isdir(path) and jax.config.jax_compilation_cache_dir == path
+        assert jax.jit(lambda x: x * 2 + 1)(jnp.ones(3)).shape == (3,)
+    finally:
+        jax.config.update("jax_compilation_cache_dir", old)
+        jax.config.update("jax_persistent_cache_min_compile_time_secs", 1.0)

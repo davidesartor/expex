@@ -128,7 +128,7 @@ def test_random_elements_and_calls_get_their_own_keys():
 def test_eager_mapped_calls_compile_after_the_first():
     traced = []
 
-    @fn
+    @fn(jit=False)  # with jit (the default) the whole call compiles from the first
     def f[D](x: f32[D]) -> f32[D]:
         traced.append(1)  # runs whenever the body is traced
         return x * 2

@@ -82,6 +82,12 @@ def test_size_arguments_are_proved():
     assert expex.prove(split).ok and expex.prove(zeros).ok and expex.prove(grid).ok
 
 
+def test_size_arguments_vectorize_and_jit():
+    x = jnp.arange(40.0).reshape(5, 8)
+    assert jax.jit(split, static_argnames="heads")(x, heads=4).shape == (4, 5, 2)
+    assert split.vectorize(jnp.ones((3, 5, 8)), 2).shape == (3, 2, 5, 4)
+
+
 def test_a_tuple_of_sizes_names_the_axes():
     @fn
     def patches[H, W, P, Q, C](x: f32[H * P, W * Q, C], grid: tuple[H, W]) -> f32[H * W, P * Q * C]:

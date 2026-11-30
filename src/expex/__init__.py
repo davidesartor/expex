@@ -28,8 +28,8 @@ from .annotations.types import (
     u32,
     u64,
 )  # fmt: skip
-from .decorators import fn, random
-from .function import Fn, config
+from .decorators import fn, random, remat
+from .function import Fn, compile_cache, config
 from .keys import key, rng, seed
 from .staging.axes import einsum, rearrange
 from .staging.flow import Padded, bounded
@@ -39,7 +39,7 @@ from . import tools  # isort: skip
 
 __all__ = [
     # decorate
-    "fn", "random", "prove",
+    "fn", "random", "remat", "prove",
     # annotate
     "f16", "f32", "f64", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "c64", "c128",
     "Arr", "Bool", "Int", "UInt", "Float", "Complex", "Inexact", "Num",
@@ -47,7 +47,7 @@ __all__ = [
     # inside functions
     "key", "rng", "seed", "rows", "stack", "einsum", "rearrange", "bounded", "Padded",
     # tools
-    "tools", "config",
+    "tools", "config", "compile_cache",
     # types and errors
     "Fn", "Report", "ShapeError", "StageError",
 ]  # fmt: skip

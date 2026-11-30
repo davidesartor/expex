@@ -75,6 +75,7 @@ attend(): argument `k` does not match its annotation.
 | `f32[T + 1]`, `f32[heads, D // heads]`, `def f[R = 6]`, `x.sum(T)` | derived and fixed sizes, axes by name; helpers defined inside a call see its sizes | [Functions](docs/functions.md#sizes-and-axes-by-name) |
 | plain `if`, `while`, `for` | on traced values, become `lax.cond`, `lax.while_loop`, `lax.scan` | [Functions](docs/functions.md#plain-python-on-traced-values) |
 | `expex.prove(f)`, `pytest --expex pkg` | shapes proved for every size, also in CI | [Functions](docs/functions.md#proofs-without-data) |
+| `@expex.fn(jit=, random=, remat=, donate="auto")` | compile, implicit keys, remat, buffer donation | [Compiling](docs/compiling.md) |
 
 ## More
 

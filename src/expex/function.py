@@ -68,6 +68,9 @@ class Config:
         #: Outside ``jax.jit``, run a mapped call (``f.vectorize``, or mapped
         #: automatically) compiled from its second call with the same shapes on.
         self.compile_vectorized: bool = os.environ.get("EXPEX_COMPILE_VECTORIZED", "1") not in ("0", "false", "")
+        #: Compile every ``@fn`` call made outside a trace (``@expex.fn(jit=False)``
+        #: opts one function out). Off: calls run eagerly, op by op.
+        self.jit: bool = os.environ.get("EXPEX_JIT", "1") not in ("0", "false", "")
         #: Rewrite ``if`` / ``while`` / ``for`` on traced values into ``lax`` control
         #: flow, and sizes used by name in the body, when a function is decorated.
         self.rewrite_control_flow: bool = os.environ.get("EXPEX_REWRITE_CONTROL_FLOW", "1") not in ("0", "false", "")
@@ -98,6 +101,14 @@ class _Scoped:
 
 
 config = Config()
+
+def compile_cache(path: str = "~/.cache/expex", min_compile_seconds: float = 1.0) -> str:
+    """Keep compiled functions on disk, so later runs of a program skip compilation."""
+    path = os.path.abspath(os.path.expanduser(path))
+    os.makedirs(path, exist_ok=True)
+    jax.config.update("jax_compilation_cache_dir", path)
+    jax.config.update("jax_persistent_cache_min_compile_time_secs", float(min_compile_seconds))
+    return path
 
 #: Every live ``Fn``; used by the prover to find functions to check.
 REGISTRY: "weakref.WeakSet[Fn[Any, Any]]" = weakref.WeakSet()
@@ -136,6 +147,11 @@ def _scope(raw: Callable[..., Any], localns: dict[str, Any], owner: type | None 
 def _settled(out: Any) -> Any:
     """A call's result for a caller that does not rebind the arguments the call edited."""
     return out.settled() if type(out) is flow.Edited else out
+
+
+def _traced(args: tuple[Any, ...], kwargs: dict[str, Any]) -> bool:
+    """Whether a call is made while tracing: then it runs inline, not compiled on its own."""
+    return keys.tracing() or any(isinstance(leaf, Tracer) for leaf in jax.tree.leaves((args, kwargs)))
 
 
 def _names_in_code(code: Any) -> set[str]:
@@ -216,6 +232,11 @@ class Fn(Generic[P, R]):
         #: ``@expex.fn(vectorize=...)``: whether a call maps over extra leading axes of its
         #: arguments by itself. None follows ``expex.config.vectorize`` (on by default).
         self.auto_vectorize: bool | None = None
+        #: ``@expex.fn(jit=...)``: None follows ``expex.config.jit``.
+        self.jit: bool | None = None
+        #: ``@expex.fn(donate=...)``: the parameters a compiled call may donate, or "auto".
+        self.donate: str | tuple[str, ...] = "auto"
+        self._jitted: Any = None
         #: The function that actually runs: ``raw`` with its control flow converted.
         self._impl: Callable[..., Any] = raw
         #: Why the control flow was not converted ("" if it was).
@@ -478,6 +499,12 @@ class Fn(Generic[P, R]):
 
     def _call(self, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
         __tracebackhide__ = True
+        if (config.jit if self.jit is None else self.jit) and not _traced(args, kwargs):
+            if self._jitted is None or self._jitted.owner() is not self:  # absent, or copied with the Fn
+                from .decorators import JitCalls
+
+                self._jitted = JitCalls(self)
+            return self._jitted(args, kwargs)
         return self._direct(args, kwargs)
 
     def _direct(self, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:

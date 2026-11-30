@@ -23,7 +23,7 @@ nav:
   - Home: index.md
   - Guide: guide.md
   - Functions: functions.md
-  - Keys: compiling.md
+  - Keys and compiling: compiling.md
   - Errors: errors.md
   - Changelog: changelog.md
 
