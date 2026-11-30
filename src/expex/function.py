@@ -1,0 +1,533 @@
+"""``Fn``: a function whose signature is read, checked on every call and put to work."""
+
+import ast
+import dataclasses
+import functools
+import inspect
+import os
+import re
+import textwrap
+import types
+from typing import Any, Callable, Concatenate, Generic, ParamSpec, TypeVar, overload
+
+import jax
+import numpy as np
+from jax.core import Tracer
+
+from .annotations import messages, sym
+from .annotations.dims import DExpr, DName, Env, resolve
+from .annotations.errors import Mismatch, StageError, code_of, coded
+from .annotations.spec import OpaqueSpec, SizeSpec, Spec, StaticSpec, _class_annotations, _struct_fields, parse, parse_owner, size_param, static_type
+
+
+P = ParamSpec("P")
+Q = ParamSpec("Q")
+R = TypeVar("R")
+S = TypeVar("S")
+
+
+class Config:
+    """Global switches. Also settable through ``EXPEX_*`` environment variables."""
+
+    def __init__(self) -> None:
+        #: Check arguments and return values on every (traced or eager) call.
+        self.checked: bool = os.environ.get("EXPEX_CHECKED", "1") not in ("0", "false", "")
+        #: Attach "in f(x: f32[3, 4])" notes to exceptions passing through ``@fn``.
+        self.notes: bool = os.environ.get("EXPEX_NOTES", "1") not in ("0", "false", "")
+    def __call__(self, **changes: Any) -> "_Scoped":
+        """``with expex.config(checked=False): ...`` changes settings inside the block."""
+        for k in changes:
+            if k not in vars(self):
+                raise coded("EX803", AttributeError(f"expex.config has no setting {k!r}"))
+        return _Scoped(self, changes)
+
+    def __repr__(self) -> str:
+        return "expex.config(" + ", ".join(f"{k}={v!r}" for k, v in vars(self).items()) + ")"
+
+
+class _Scoped:
+    def __init__(self, cfg: Config, changes: dict[str, Any]):
+        self.cfg, self.changes = cfg, changes
+        self.saved: dict[str, Any] = {}
+
+    def __enter__(self) -> Config:
+        self.saved = {k: getattr(self.cfg, k) for k in self.changes}
+        vars(self.cfg).update(self.changes)
+        return self.cfg
+
+    def __exit__(self, *exc: Any) -> None:
+        vars(self.cfg).update(self.saved)
+
+
+config = Config()
+
+class Param:
+    __slots__ = ("name", "spec", "kind", "default")
+
+    def __init__(self, name: str, spec: Spec, kind: Any, default: Any):
+        self.name = name
+        self.spec = spec
+        self.kind = kind
+        self.default = default
+
+
+def _enclosing_class(raw: Callable[..., Any]) -> type | None:
+    """The class a function was defined in, found through its qualified name."""
+    parts = getattr(raw, "__qualname__", "").split(".")[:-1]
+    if not parts or "<locals>" in parts:
+        return None
+    obj: Any = getattr(raw, "__globals__", {}).get(parts[0])
+    for name in parts[1:]:
+        obj = getattr(obj, name, None)
+    return obj if isinstance(obj, type) else None
+
+
+def _scope(raw: Callable[..., Any], localns: dict[str, Any], owner: type | None = None) -> dict[str, Any]:
+    """The names annotations are evaluated with: where ``raw`` was defined, its (and its class's) type parameters."""
+    out = {**localns, **{p.__name__: p for p in getattr(raw, "__type_params__", ())}}
+    if owner is not None:
+        out.update({p.__name__: p for p in getattr(owner, "__type_params__", ())})
+        out[owner.__name__] = owner
+    return out
+
+
+def _names_in_code(code: Any) -> set[str]:
+    """Every name a code object and the functions nested in it refer to."""
+    out = set(code.co_names) | set(code.co_freevars) | set(code.co_cellvars) | set(code.co_varnames)
+    for c in code.co_consts:
+        if isinstance(c, types.CodeType):
+            out |= _names_in_code(c)
+    return out
+
+
+def _reject_unused_sizes(raw: Callable[..., Any]) -> None:
+    """EX412: a type parameter used neither in the signature nor in the body."""
+    declared = [tp.__name__ for tp in getattr(raw, "__type_params__", ())]
+    code = getattr(raw, "__code__", None)
+    if not declared or code is None:
+        return
+    import annotationlib  # type: ignore[import-not-found]  # pyright: ignore[reportMissingImports]
+
+    try:
+        texts = annotationlib.get_annotations(raw, format=annotationlib.Format.STRING)
+    except Exception:
+        return
+    used = _names_in_code(code) | set(re.findall(r"[A-Za-z_]\w*", " ".join(map(str, texts.values()))))
+    if any(n not in used for n in declared):  # annotations of locals are not in the code: read the source
+        try:
+            tree = ast.parse(textwrap.dedent(inspect.getsource(raw)))
+        except Exception:
+            return
+        used |= {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+    if unused := [n for n in declared if n not in used]:
+        raise coded("EX412", TypeError(
+            f"{getattr(raw, '__qualname__', raw)}: the size {unused[0]} is declared (a type parameter) but never used, "
+            f"neither in the signature nor in the body. Remove it, or use it."
+        ))
+
+
+def _annotations(raw: Callable[..., Any], localns: dict[str, Any]) -> dict[str, Any]:
+    try:
+        anns = inspect.get_annotations(raw, eval_str=True)
+        if not any(isinstance(v, str) for v in anns.values()):  # e.g. quoted twice
+            return anns
+    except Exception:
+        pass
+    # Some annotation could not be evaluated (e.g. a TYPE_CHECKING-only import).
+    # Evaluate them one by one and ignore the ones that fail.
+    # Or it does arithmetic on sizes, f32[T + 1], which is evaluated symbolically.
+    out: dict[str, Any] = {}
+    glb = getattr(raw, "__globals__", {})
+    loc = _scope(raw, localns)
+    params = list(sym.signature(raw).parameters)
+    for k, v in sym.texts(raw).items():
+        if isinstance(v, str):
+            try:
+                v = sym.evaluate(v, glb, loc, params)
+            except Exception:
+                v = inspect.Parameter.empty
+        out[k] = v
+    return out
+
+
+class Fn(Generic[P, R]):
+    """A function whose shape annotations are checked, provable and usable."""
+
+    def __init__(
+        self,
+        raw: Callable[P, R],
+    ):
+        functools.update_wrapper(self, raw)
+        self.raw = raw
+        _reject_unused_sizes(raw)
+        self.name: str = getattr(raw, "__qualname__", getattr(raw, "__name__", repr(raw)))
+        self._sig = sym.signature(raw)
+        # what inspect.signature (and so jax.jit) sees: evaluating the raw
+        # annotations would fail on size arithmetic such as f32[n] or f32[T + 1]
+        self.__signature__ = self._sig
+        #: Where the function was defined (for annotations written as text).
+        self._localns = sym.caller_locals()
+        sym.reject_slices(raw)  # f32[R:6], an old spelling of def f[R = 6]
+        sym.fixed_params(raw)  # def f[R = 6]: a default or bound that is not a size raises here
+        anns = _annotations(raw, self._localns)
+        # Annotations that could not be evaluated yet (a forward reference to the
+        # class being defined, say) are retried at the first call.
+        self._pending = {
+            k for k, v in sym.texts(raw).items()
+            if isinstance(v, str) and anns.get(k, inspect.Parameter.empty) is inspect.Parameter.empty
+        }  # fmt: skip
+        self._lazy = bool(self._pending)
+        names = list(self._sig.parameters)
+        if self._pending and not (names and names[0] in ("self", "cls")):
+            # not a method, so no class sizes to wait for: report a misspelt size now
+            glb = getattr(raw, "__globals__", {})
+            scope = _scope(raw, self._localns)
+            raw_texts = sym.texts(raw)
+            for k in self._pending:
+                self._unknown_in(k, raw_texts.get(k), glb, scope, names)
+        self.params: dict[str, Param] = {}
+        for name, p in self._sig.parameters.items():
+            ann = anns.get(name, inspect.Parameter.empty)
+            try:
+                spec = parse(ann)
+            except TypeError as e:
+                raise coded(code_of(e) or "EX401", TypeError(f"{self.name}: bad annotation for `{name}`: {e}")) from None
+            if not spec.leafy and ann is not inspect.Parameter.empty and static_type(ann):
+                # `n: int`, `mode: str`, `cfg: Config`: configuration, not data
+                spec = StaticSpec(ann)
+            spec = size_param(ann, raw) or spec  # `heads: H`: the argument is the size H
+            self.params[name] = Param(name, spec, p.kind, p.default)
+        try:
+            ret = parse(anns.get("return", inspect.Parameter.empty))
+        except TypeError as e:
+            raise coded(code_of(e) or "EX401", TypeError(f"{self.name}: bad return annotation: {e}")) from None
+        self.ret: Spec = ret
+
+        # Names in the signature, for validation.
+        declared: set[str] = set()
+        for name in self._sig.parameters:
+            parse(anns.get(name, inspect.Parameter.empty)).names(declared)
+        parse(anns.get("return", inspect.Parameter.empty)).names(declared)
+
+        self._owner: type | None = None  # set by __set_name__ when defined in a class
+        self.static_names = [n for n, p in self.params.items() if isinstance(p.spec, StaticSpec)]
+        #: Int parameters that set a size, `heads: H`: the parameter's name to the size's.
+        self.size_params = {n: p.spec.name for n, p in self.params.items() if isinstance(p.spec, SizeSpec)}
+        self._declared = declared
+        self._index()
+
+    def _index(self) -> None:
+        """Derive lookup tables from ``self.params`` (re-run if a spec changes)."""
+        declared = self._declared
+        self.input_names: set[str] = set()
+        for prm in self.params.values():
+            prm.spec.names(self.input_names)
+        # Int parameters may be used by name in sizes: f32[heads, D // heads]
+        used: set[str] = set()
+        dims: set[str] = set()
+
+        def visit(d: Any) -> Any:
+            if isinstance(d, DExpr) and d.label is None:
+                used.update(d.expr.names)
+            elif isinstance(d, DName):
+                dims.add(d.name)
+            return d
+
+        for spec in [*(p.spec for p in self.params.values()), self.ret]:
+            spec.replace_dims(visit)
+        self.static_refs = [n for n in self.static_names if n in used or n in self.size_params]
+        # ... and so may a method's int fields of `self`: @fn(H="heads") for self.heads
+        owner = getattr(self, "_owner_cls", None)
+        # (of a class that is not a dataclass, such as a Flax NNX module: its annotated attributes)
+        fields = set(_struct_fields(owner) or _class_annotations(owner)) if owner is not None else set()
+        self.field_refs = sorted((used - dims - set(self.static_names)) & fields)
+        first = next(iter(self.params), None)
+        unknown = used - declared - set(self.static_names) - set(self.field_refs)
+        maybe_method = self._owner is None and first in ("self", "cls")
+        if unknown and not (maybe_method and not getattr(self, "_resolved", False)):
+            raise coded("EX402", TypeError(
+                f"{self.name}: {', '.join(sorted(unknown))} used in a size is "
+                f"neither a size of the signature, nor an int parameter, nor a field of self."
+            ))
+        self.input_names -= set(self.static_refs) | set(self.field_refs)
+        self._check_inputs = [
+            (n, p.spec) for n, p in self.params.items() if p.spec.leafy
+        ]
+        self._check_ret = self.ret.leafy
+        self._var_kinds = {
+            n: p.kind
+            for n, p in self.params.items()
+            if p.kind in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
+        }
+
+    def __set_name__(self, owner: type, name: str) -> None:
+        self._owner = owner
+        self._lazy = True
+
+    def _resolve_owner(self) -> None:
+        """For a method: check ``self``'s annotated fields, binding the class's dims."""
+        owner, self._owner = self._owner, None
+        self._lazy = False
+        if owner is None:
+            owner = _enclosing_class(self.raw)
+        self._owner_cls = owner
+        if self._pending:
+            scope = _scope(self.raw, self._localns, owner)
+            glb = getattr(self.raw, "__globals__", {})
+            for k, text in sym.texts(self.raw).items():
+                if k not in self._pending:
+                    continue
+                try:
+                    ann = sym.evaluate(text, glb, scope, self.params)
+                    spec = parse(ann)
+                except Exception:
+                    self._unknown_in(k, text, glb, scope, self.params)
+                    continue
+                spec.names(self._declared)
+                if k == "return":
+                    self.ret = spec
+                elif k in self.params:
+                    self.params[k].spec = spec
+            self._pending = set()
+        first = next(iter(self.params.values()), None)
+        if (
+            owner is not None
+            and first is not None
+            and first.name == "self"
+            and isinstance(first.spec, OpaqueSpec)
+            and first.spec.ann is inspect.Parameter.empty
+        ):
+            spec = parse_owner(owner)
+            if spec.leafy:
+                first.spec = spec
+                spec.names(self._declared)
+        self._resolved = True
+        self._index()
+
+    # ------------------------------------------------------------------ call
+
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> R:
+        __tracebackhide__ = True
+        return self._checked(args, kwargs)
+
+    def _unknown_in(
+        self, where: str, text: Any, glb: dict[str, Any], scope: dict[str, Any], params: Any
+    ) -> None:
+        """Raise if an array annotation names something undefined (a misspelt size, say)."""
+        if not isinstance(text, str):
+            return
+        from .annotations.expr import ExprError
+
+        try:
+            value, missing = sym.unknown_names(text, glb, scope, params)
+            leafy = parse(value).leafy
+        except ExprError:
+            raise  # size arithmetic that is not supported (T / 2, T ** 2): say so, don't skip the check
+        except Exception:
+            missing, leafy = set(), False
+        # `f32[T]` without `f32` imported, `f32[*B]` without `B` declared: array
+        # annotations all the same, not ones to skip like a TYPE_CHECKING-only class
+        if not leafy and (names := sym.dropped(text, glb, scope, params)):
+            what = "the result" if where == "return" else f"`{where}`"
+            raise coded("EX402", TypeError(
+                f"{self.name}: the annotation of {what} ({text}) uses "
+                f"{', '.join(sorted(names))}, which is not defined, so it could not be "
+                f"checked. " + (
+                    f"Import it{sym.import_hint(names)}." if names & sym.ANNOTATION_NAMES or any(sym.DTYPE_LIKE.fullmatch(n) for n in names)
+                    else "Sizes are type parameters (def f[*B, T](...)), int parameters, or fields of self."
+                )
+            ))
+        if missing and leafy:
+            what = "the result" if where == "return" else f"`{where}`"
+            raise coded("EX402", TypeError(
+                f"{self.name}: the annotation of {what} ({text}) uses "
+                f"{', '.join(sorted(missing))}, which is not defined. Sizes are type "
+                f"parameters (def f[T, D](...)), int parameters, or fields of self."
+            ))
+
+    def _checked(self, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
+        __tracebackhide__ = True
+        if not config.checked:
+            return self.raw(*args, **kwargs)
+        if self._lazy:
+            self._resolve_owner()
+        env = Env()
+        try:
+            bound = self._sig.bind(*args, **kwargs).arguments
+        except TypeError:
+            return self.raw(*args, **kwargs)  # let Python raise its own error
+        try:
+            for name in self.static_refs:
+                v = bound[name] if name in bound else self.params[name].default
+                v = _concrete_int(v)
+                if isinstance(v, Tracer):
+                    raise coded("EX202", StageError(
+                        f"{self.name}(): `{name}` sets a size, so it must be known when the "
+                        f"function is traced, but it is traced. Under jax.jit, mark it static: "
+                        f"jax.jit(f, static_argnames=\"{name}\")."
+                    ))
+                size = self.size_params.get(name, name)
+                if isinstance(v, (int, np.integer)) and not isinstance(v, bool):
+                    env.dims[size] = int(v)
+                    env.origin[size] = f"the argument `{name}`"
+                elif jax.export.is_symbolic_dim(v):  # a size passed on under the prover: `self.empty(T)`
+                    env.dims[size] = v
+                    env.origin[size] = f"the argument `{name}`"
+            if self.field_refs:
+                obj = bound.get(next(iter(self.params)))
+                for name in self.field_refs:
+                    v = _concrete_int(getattr(obj, name, None))
+                    if isinstance(v, (int, np.integer)) and not isinstance(v, bool):
+                        env.dims[name] = int(v)
+                        env.origin[name] = f"`self.{name}`"
+            for name, spec in self._check_inputs:
+                if name in bound:
+                    kind = self._var_kinds.get(name)
+                    if kind is None:
+                        spec.match(bound[name], name, env)
+                    elif kind is inspect.Parameter.VAR_POSITIONAL:
+                        for i, v in enumerate(bound[name]):
+                            spec.match(v, f"{name}[{i}]", env)
+                    else:
+                        for k, v in bound[name].items():
+                            spec.match(v, k, env)
+            if env.deferred:
+                resolve(env)
+        except Mismatch as m:
+            err = messages.error(self, m, "argument", env)
+            raise err from None
+        try:
+            out = self.raw(*args, **kwargs)
+        except Exception as e:
+            if config.notes and not getattr(e, "_expex_local", None) is self:
+                messages.annotate(self, e, bound, env)
+            raise
+        if self._check_ret:
+            try:
+                self.ret.match(out, "return", env)
+                if env.deferred:
+                    resolve(env)
+            except Mismatch as m:
+                raise messages.error(self, m, "return", env) from None
+        return out
+
+    # ---------------------------------------------------------------- errors
+
+    @property
+    def signature(self) -> str:
+        """The signature as expex understands it."""
+        if self._lazy:
+            self._resolve_owner()
+        tps = getattr(self.raw, "__type_params__", ())
+        head = getattr(self.raw, "__name__", self.name)
+        if tps:
+            head += "[" + ", ".join(sym.param_head(t) for t in tps) + "]"  # B, *B, R = 6
+        parts = []
+        for n, p in self.params.items():
+            star = {inspect.Parameter.VAR_POSITIONAL: "*", inspect.Parameter.VAR_KEYWORD: "**"}.get(p.kind, "")
+            parts.append(f"{star}{n}: {p.spec}" if p.spec.leafy or not isinstance(p.spec, OpaqueSpec) else f"{star}{n}")
+        s = f"{head}({', '.join(parts)})"
+        if self.ret.leafy:
+            s += f" -> {self.ret}"
+        return s
+
+    @property
+    def __globals__(self) -> dict[str, Any]:
+        """The function's module globals, for decorators that read them."""
+        return getattr(self.raw, "__globals__", {})
+
+    @property
+    def location(self) -> str:
+        try:
+            code = self.raw.__code__  # type: ignore[attr-defined]
+            return f"{code.co_filename}:{code.co_firstlineno}"
+        except AttributeError:
+            return "<unknown>"
+
+    def _walk(self, arguments: Any, visit: Callable[[Spec, Any, str], Any]) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for name, v in arguments.items():
+            spec = self.params[name].spec
+            kind = self._var_kinds.get(name)
+            if kind is None:
+                out[name] = spec.walk(v, name, visit)
+            elif kind is inspect.Parameter.VAR_POSITIONAL:
+                out[name] = tuple(spec.walk(x, f"{name}[{i}]", visit) for i, x in enumerate(v))
+            else:
+                out[name] = {k: spec.walk(x, k, visit) for k, x in v.items()}
+        return out
+
+    # ------------------------------------------------------------------ misc
+
+    @overload
+    def __get__(self, obj: None, cls: Any = None) -> "Fn[P, R]": ...
+    @overload
+    def __get__(self: "Fn[Concatenate[S, Q], R]", obj: S, cls: Any = None) -> "BoundFn[Q, R]": ...
+    def __get__(self, obj: Any, cls: Any = None) -> Any:
+        if obj is None:
+            return self
+        return BoundFn(self, obj)
+
+    def info(self) -> str:
+        """Everything expex knows about this function, as text."""
+        lines = [self.signature, f"  defined at {self.location}"]
+        return "\n".join(lines)
+
+    def __repr__(self) -> str:
+        return f"<fn {self.signature}>"
+
+
+class BoundFn(Generic[P, R]):
+    """An ``@fn`` method bound to an instance."""
+
+    __slots__ = ("fn", "obj", "__weakref__")
+
+    def __init__(self, fn: Fn[Any, R], obj: Any):
+        self.fn = fn
+        self.obj = obj
+
+    @property
+    def __wrapped__(self) -> Any:
+        return self.fn.raw.__get__(self.obj)  # type: ignore[attr-defined]
+
+    @property
+    def __signature__(self) -> inspect.Signature:
+        return self.fn._sig.replace(parameters=list(self.fn._sig.parameters.values())[1:])
+
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> R:
+        __tracebackhide__ = True
+        return self.fn(self.obj, *args, **kwargs)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.fn, name)
+
+    def __repr__(self) -> str:
+        return f"<bound {self.fn!r} of {type(self.obj).__name__}>"
+
+
+# A pytree, as Equinox's bound methods are: `eqx.filter_jit(model.f)` traces the instance's
+# arrays instead of freezing them in as constants, and `filter_grad` reaches them.
+jax.tree_util.register_pytree_node(BoundFn, lambda b: ((b.obj,), b.fn), lambda fn, ch: BoundFn(fn, ch[0]))
+
+
+def unwrap(f: Any) -> Any:
+    """The ``Fn`` (or ``BoundFn``) under wrappers such as ``jax.jit``, else ``f`` itself."""
+    if isinstance(f, types.MethodType):  # e.g. a jitted method, bound to an instance
+        inner = unwrap(f.__func__)
+        return inner.__get__(f.__self__) if isinstance(inner, Fn) else f
+    g = f
+    for _ in range(16):
+        if isinstance(g, (Fn, BoundFn)):
+            return g
+        g = getattr(g, "__wrapped__", None)
+        if g is None:
+            break
+    return f
+
+
+def _concrete_int(v: Any) -> Any:
+    """A concrete 0-d integer array as a Python int; anything else unchanged."""
+    if not isinstance(v, Tracer) and getattr(v, "shape", None) == () and hasattr(v, "dtype"):
+        if np.dtype(v.dtype).kind in "iu":
+            return int(v)
+    return v

@@ -1,3 +1,63 @@
 # expex
 
-Explicit generic constants in type annotations, to supercharge JAX.
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Python 3.14+](https://img.shields.io/badge/python-3.14%2B-blue.svg)](https://www.python.org/downloads/)
+
+**Explicit generic constants in your type annotations, to supercharge JAX.**
+
+expex is a thin layer over JAX. Declare sizes as generic parameters
+(`def f[B, T, D]`), annotate arrays with them (`x: f32[B, T, D]`), and the
+library checks every call against those annotations. It is still JAX underneath: `jax.jit` and `jax.grad` work as
+usual, and a compiled call costs the same as plain `jax.jit`.
+
+Install with `pip install expex` (Python 3.14+, JAX 0.12+).
+
+```python
+import jax, jax.numpy as jnp, jax.random as jr
+import expex
+from expex import f32
+```
+
+## JAX vs expex
+
+### Shapes are checked, not commented
+
+```python
+# JAX
+def attend(q, k, v, heads):
+    # q: [T, D], k: [S, D], v: [S, D] -> [T, D]
+    assert k.shape[0] == v.shape[0]
+    assert q.shape[1] == k.shape[1] == v.shape[1]
+    assert q.shape[1] % heads == 0
+    split = lambda x: x.reshape(x.shape[0], heads, -1)  # D into [H, K]
+    qh, kh, vh = split(q), split(k), split(v)
+    scores = jnp.einsum("thk,shk->hts", qh, kh) / jnp.sqrt(qh.shape[-1])
+    weights = jax.nn.softmax(scores, axis=-1)
+    return jnp.einsum("hts,shk->thk", weights, vh).reshape(q.shape)
+
+# expex
+@expex.fn
+def attend[T, S, H, K](q: f32[T, H * K], k: f32[S, H * K], v: f32[S, H * K], heads: H) -> f32[T, H * K]:
+    split = lambda x: x.reshape(x.shape[0], heads, -1)  # H * K into [H, K]
+    qh, kh, vh = split(q), split(k), split(v)
+    scores = jnp.einsum("thk,shk->hts", qh, kh) / jnp.sqrt(qh.shape[-1])
+    weights = jax.nn.softmax(scores, axis=-1)
+    return jnp.einsum("hts,shk->thk", weights, vh).reshape(q.shape)
+```
+
+A wrong call, with `q: f32[2, 3, 4]` and `k: f32[5, 3, 4]`, raises a `ShapeError`
+that says which axis is wrong and where its size came from, with a code
+(`e.code == "EX101"`):
+
+```
+attend(): argument `k` does not match its annotation.
+
+    declared  k: f32[S, H * K]
+    received     f32[5, 6]
+
+    axis 1 should be H * K = 4 (with H=2, K=2), but is 6.
+
+    attend[T, S, H, K](q: f32[T, H * K], k: f32[S, H * K], v: f32[S, H * K], heads: H) -> f32[T, H * K]
+    defined at example.py:2
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex101
+```
