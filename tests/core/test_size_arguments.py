@@ -80,3 +80,48 @@ def test_a_tuple_of_sizes():
 
 def test_size_arguments_are_proved():
     assert expex.prove(split).ok and expex.prove(zeros).ok and expex.prove(grid).ok
+
+
+def test_a_tuple_of_sizes_names_the_axes():
+    @fn
+    def patches[H, W, P, Q, C](x: f32[H * P, W * Q, C], grid: tuple[H, W]) -> f32[H * W, P * Q * C]:
+        y = x.rearrange(H, P, W, Q, C)
+        return y.rearrange(H * W, P * Q * C)
+
+    assert patches(jnp.ones((4, 6, 3)), (2, 3)).shape == (6, 12)
+    assert expex.prove(patches).ok
+
+
+def test_a_leading_assert_gives_the_size_it_determines():
+    @fn
+    def heads_of[T, D, H, K](x: f32[T, D], heads: H) -> f32[H, T, K]:
+        assert D == H * K
+        return x.rearrange(H, T, K)
+
+    @fn
+    def half[T, K](x: f32[T]) -> f32[K]:
+        assert T == 2 * K
+        return x[:K]
+
+    assert heads_of(jnp.ones((3, 8)), 2).shape == (2, 3, 4)
+    assert half(jnp.ones(8)).shape == (4,)
+    with pytest.raises(ShapeError, match=r"no size of K makes the constraint `D == H \* K` hold \(D=7, H=2\)") as e:
+        heads_of(jnp.ones((3, 7)), 2)
+    assert e.value.code == "EX104"
+    with pytest.raises(ShapeError, match=r"`T == 2 \* K` hold \(T=7\)"):
+        half(jnp.ones(7))
+    assert expex.prove(heads_of).ok and expex.prove(half).ok
+
+
+def test_axis_names_pass_through_elementwise_calls():
+    @fn
+    def squash[T, H, K](x: f32[T, H * K], heads: H) -> f32[H, T, K]:
+        return jnp.tanh(x * 2).rearrange(H, T, K)
+
+    @fn
+    def flip[T, D](x: f32[T, D]) -> f32[D, T]:
+        return jax.nn.relu(-x).rearrange(D, T)
+
+    assert squash(jnp.ones((3, 8)), 2).shape == (2, 3, 4)
+    assert flip(jnp.ones((3, 3))).shape == (3, 3)
+    assert expex.prove(squash).ok and expex.prove(flip).ok

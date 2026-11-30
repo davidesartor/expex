@@ -193,9 +193,11 @@ def _parse_dims(items: tuple[Any, ...], subst: dict[Any, Any]) -> tuple[tuple[An
 class Env:
     """Dimension bindings for one call."""
 
-    __slots__ = ("dims", "origin", "vars", "deferred")
+    __slots__ = ("dims", "origin", "vars", "deferred", "locals")
 
     def __init__(self) -> None:
+        #: Annotations of local variables seen so far, for axes by name.
+        self.locals: dict[str, Any] = {}
         self.dims: dict[str, Any] = {}
         self.origin: dict[str, str] = {}
         self.vars: dict[str, tuple[Any, ...]] = {}

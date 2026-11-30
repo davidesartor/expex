@@ -3,6 +3,7 @@
 import ast
 import copy
 import re
+import types
 from typing import Any, Iterable
 
 from . import axes
@@ -354,6 +355,19 @@ INTERESTING = (ast.If, ast.While, ast.For, ast.IfExp, ast.BoolOp)
 MANGLED = re.compile(r"(?<![\w.])__[A-Za-z0-9]\w*(?<!__)\b|\.__[A-Za-z0-9]\w*(?<!__)\b")
 
 
+def einsum_spellings(raw: Any) -> tuple[dict[str, str], set[str]]:
+    """How ``raw`` reaches ``expex.einsum`` / ``expex.rearrange``: bare names, and modules."""
+    from .axes import einsum, rearrange
+
+    glb = getattr(raw, "__globals__", {})
+    names = {k: v.__name__ for k, v in glb.items() if v is einsum or v is rearrange}
+    modules = {
+        k for k, v in glb.items()
+        if isinstance(v, types.ModuleType) and getattr(v, "einsum", None) is einsum
+    }  # fmt: skip
+    return names, modules
+
+
 def axis_names(raw: Any, fdef: ast.FunctionDef) -> set[str]:
     """Names that stand for axes in ``raw``: type parameters (fixed ones too), ``Dim`` classes."""
     out = {tp.__name__ for tp in getattr(raw, "__type_params__", ())}
@@ -464,3 +478,26 @@ def size_asserts(
             break
         out.append((s, [ast.unparse(Unself().visit(copy.deepcopy(t))) for t in tests]))
     return out
+
+
+def named_axes_call(node: ast.Call, names: set[str] | frozenset[str] | None) -> bool:
+    """Does the call pass an axis by name? (``names=None``: any bare name might be one.)"""
+    if any(isinstance(a, ast.Starred) for a in node.args) or any(k.arg is None for k in node.keywords):
+        return False
+
+    def is_axis(e: ast.expr) -> bool:
+        if isinstance(e, ast.Name):
+            return names is None or e.id in names
+        if isinstance(e, ast.Tuple) and e.elts:
+            return all(isinstance(x, ast.Constant) or is_axis(x) for x in e.elts) and any(
+                isinstance(x, ast.Name) for x in e.elts
+            )
+        return False
+
+    if any(k.arg in axes.AXIS_KEYWORDS and is_axis(k.value) for k in node.keywords):
+        return True
+    return (
+        isinstance(node.func, ast.Attribute)
+        and node.func.attr in axes.AXIS_METHODS
+        and any(is_axis(a) for a in node.args)
+    )

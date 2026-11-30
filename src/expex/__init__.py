@@ -31,6 +31,7 @@ from .annotations.types import (
 from .decorators import fn, random
 from .function import Fn, config
 from .keys import key, rng, seed
+from .staging.axes import einsum, rearrange
 from .staging.flow import Padded, bounded
 from .staging.loops import rows, stack
 from .tools.prove import Report, prove
@@ -44,7 +45,7 @@ __all__ = [
     "Arr", "Bool", "Int", "UInt", "Float", "Complex", "Inexact", "Num",
     "Key", "Static", "Batch", "Dim",
     # inside functions
-    "key", "rng", "seed", "rows", "stack", "bounded", "Padded",
+    "key", "rng", "seed", "rows", "stack", "einsum", "rearrange", "bounded", "Padded",
     # tools
     "tools", "config",
     # types and errors

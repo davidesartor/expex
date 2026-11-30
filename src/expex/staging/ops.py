@@ -63,6 +63,7 @@ def local_(value: Any, ann: Callable[[], Any], name: str, site: str, text: str |
         _LOCAL_SPECS[site] = spec
     if spec is None:
         return value
+    env.locals[name] = spec
     from ..function import config
 
     if config.checked:

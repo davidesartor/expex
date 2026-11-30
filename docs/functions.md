@@ -93,6 +93,104 @@ Only names used in the signature are definitions; other assignments are
 ordinary local variables. (Arithmetic in annotations works because Python 3.14
 evaluates annotations lazily: expex reads them as written.)
 
+## Sizes and axes by name
+
+The sizes in the signature are names, and the body can use them. As a value,
+a name is its size in this call; as an axis argument, it is that axis:
+
+```python
+@expex.fn
+def pool[B, T, D](x: f32[B, T, D]) -> f32[B, D]:
+    return x.mean(T)                     # an axis
+
+@expex.fn
+def swap[B, T, D](x: f32[B, T, D]) -> f32[T, B, D]:
+    y = jnp.tanh(x).reshape(B, T, D)     # sizes
+    return y.transpose(T, B, D)          # axes
+
+@expex.fn
+def running_mean[N, D](xs: f32[N, D]) -> f32[N, D]:
+    total = jnp.zeros(D)
+    out = []
+    for i in range(N):
+        total = total + xs[i]
+        out.append(total / (i + 1))
+    return jnp.asarray(out)
+
+pool(jnp.ones((2, 3, 4))).shape                  # (2, 4)
+swap(jnp.ones((2, 3, 4))).shape                  # (3, 2, 4)
+print(expex.prove(running_mean))                    # proved for all sizes
+```
+
+- **Axes**: positional arguments of array methods (`sum`, `mean`, `max`,
+  `argmax`, `transpose`, `swapaxes`, ...) and `axis=` / `axes=` of any function
+  (`jax.nn.softmax(x, axis=T)`). The position comes from the array's annotation
+  (a parameter, or an annotated local `h: f32[B, T, D] = ...`), else from its sizes.
+  When two axes have the same size and nothing says which is which, the call
+  is an error asking for an annotation.
+- **Sizes**: everywhere else: shapes, `range(N)`, arithmetic, slices. Under the
+  prover the sizes are symbolic, so code built from them is proved for all sizes.
+- `Dim` classes and variadics (`*B`, a tuple of sizes) work the same way.
+
+Type checkers want a default to be a type, so they flag the `def` line of
+`Rows = 6` (only that line; calls are still checked). Two spellings pass
+pyright and mypy as they are, for code type-checked in CI: `Rows = Literal[6]`,
+and the bound `Rows: Literal[6]`. Any other default or bound is an error when
+the function is defined ([EX404](errors.md#ex404)). A `Dim` class,
+`class Rows(Dim, size=6)`, fixes a size shared by many functions.
+
+Functions defined in the body see the sizes of the call they are made in, as
+values and as axes. So do lambdas and comprehensions,
+even when they run later or are passed to another `@fn`. A helper defined
+outside the function does not see them: calling one that uses `D` is a
+`NameError`, with a note suggesting to define it inside, or to make it an
+`@expex.fn` of its own.
+
+Contractions and reshapes need only the names of the result:
+
+```python
+@expex.fn
+def attention[B, T, S, D](q: f32[B, T, D], k: f32[B, S, D]) -> f32[B, T, S]:
+    return expex.einsum(q, k, to=(B, T, S))      # D is not in `to`: summed over
+
+@expex.fn
+def heads[T, D](x: f32[T, D], n: int) -> f32[H, T, K]:
+    H, K = n, D // n
+    assert D % n == 0
+    return x.rearrange(H, T, K)      # D split into H, K; T moved
+```
+
+Each operand's names come from its annotation, or from its sizes when they
+are unambiguous; repeated names are matched, as in `jnp.einsum`. To give an
+axis a second name (self-attention: keys along `S`), annotate a copy:
+`keys: f32[B, S, D] = x`. `x.rearrange(...)` moves axes, splits one into several
+new ones, or merges several into one new one. A product axis is split into its
+factors and merged back by writing the product: with `x: f32[T, H * K]`,
+`x.rearrange(H, T, K)` and then `.rearrange(T, H * K)`. Arrays get the method
+only inside an `@expex.fn`; `expex.rearrange(x, to=(H, T, K))` is the same
+operation as a function, for code a type checker reads.
+
+A size argument may have a default (`heads: H = 2`), and a tuple of ints sets
+several sizes at once:
+
+```python
+@expex.fn
+def patches[H, W, P, Q, C](x: f32[H * P, W * Q, C], grid: tuple[H, W]) -> f32[H * W, P * Q * C]:
+    return x.rearrange(H, P, W, Q, C).rearrange(H * W, P * Q * C)
+
+patches(jnp.ones((4, 6, 3)), (2, 3)).shape       # (6, 12)
+```
+
+A leading `assert` with `==` gives the one size it determines, so the product
+need not be in the signature:
+
+```python
+@expex.fn
+def heads_of[T, D, H, K](x: f32[T, D], heads: H) -> f32[H, T, K]:
+    assert D == H * K                # K is D // H, or an error if H does not divide D
+    return x.rearrange(H, T, K)
+```
+
 ## Proofs without data
 
 `expex.prove` traces a function with symbolic sizes, so a passing proof holds for

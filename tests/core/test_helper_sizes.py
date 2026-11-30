@@ -1,4 +1,4 @@
-"""Functions defined inside an ``@fn`` body see its sizes."""
+"""Functions defined inside an ``@fn`` body see its sizes, as a value and as an axis."""
 
 import jax
 import jax.numpy as jnp
@@ -12,7 +12,7 @@ from expex import f32, fn
 def best[N, D](xs: f32[N, D]) -> f32[N]:
     def score(row):
         bias = jnp.zeros(D)  # D as a size
-        return (row + bias).sum() / D
+        return (row + bias).sum(D) / D  # as an axis, and as a value
 
     return jax.vmap(score)(xs)
 
@@ -27,12 +27,12 @@ def test_a_nested_function_sees_the_sizes():
 def test_lambdas_and_comprehensions():
     @fn
     def lam[N, D](xs: f32[N, D]) -> f32[N]:
-        f = lambda r: r.sum() * D
+        f = lambda r: r.sum(D) * D
         return jax.vmap(f)(xs)
 
     @fn
     def comp[N, D](xs: f32[N, D]) -> f32[N]:
-        return jnp.stack([xs[i].sum() + D for i in range(N)])
+        return jnp.stack([xs[i].sum(D) + D for i in range(N)])
 
     xs = jnp.ones((3, 4))
     assert lam(xs).tolist() == [16.0] * 3 and expex.prove(lam).ok
@@ -42,7 +42,7 @@ def test_lambdas_and_comprehensions():
 def test_the_sizes_are_those_of_the_call_it_was_made_in():
     @fn
     def maker[D](x: f32[D]):
-        return lambda y: y.sum() + D
+        return lambda y: y.sum(D) + D
 
     g = maker(jnp.ones(4))  # called after maker returned
     assert g(jnp.ones(4)) == 8.0
@@ -66,7 +66,7 @@ def test_its_own_variables_hide_the_enclosing_ones():
     @fn
     def f[N, D](xs: f32[N, D]) -> f32[N]:
         def score(xs):  # a row: not the annotated argument of the same name
-            return xs.sum() + 0 * D
+            return xs.sum(D)
 
         return jax.vmap(score)(xs)
 
@@ -86,7 +86,7 @@ def test_fixed_sizes_too():
     @fn
     def f[R = 6, C = 7](x: f32[R, C]) -> f32[R]:
         def row_total(r):
-            return r.sum() + jnp.zeros(()) * R
+            return r.sum(C) + jnp.zeros(()) * R
 
         return jax.vmap(row_total)(x)
 

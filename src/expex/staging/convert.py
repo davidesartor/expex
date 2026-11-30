@@ -9,7 +9,7 @@ import types
 from typing import Any, Callable, Iterable
 
 
-from . import analysis, runtime
+from . import analysis, axes, runtime
 
 FLOW = "__expex_flow__"
 CALL = "__bn_call__"  # the running call, for nested functions to see its sizes
@@ -171,6 +171,20 @@ def _locate(new: ast.stmt, old: ast.stmt) -> ast.stmt:
     return new
 
 
+def _grouped(to: ast.expr) -> ast.expr:
+    """``(T, H * K)`` -> ``(T, (H, K))``: a product of names in ``to`` is one axis of several names."""
+
+    def factors(e: ast.expr) -> list[ast.expr]:
+        if isinstance(e, ast.BinOp) and isinstance(e.op, ast.Mult):
+            return factors(e.left) + factors(e.right)
+        return [e]
+
+    if not isinstance(to, (ast.Tuple, ast.List)):
+        return to
+    elts = [ast.Tuple(elts=factors(e), ctx=ast.Load()) if isinstance(e, ast.BinOp) else e for e in to.elts]
+    return ast.copy_location(ast.Tuple(elts=elts, ctx=ast.Load()), to)
+
+
 class _Exprs(ast.NodeTransformer):
     """``and`` / ``or`` / ``not`` / ``a if c else b`` -> staged helpers."""
 
@@ -180,23 +194,28 @@ class _Exprs(ast.NodeTransformer):
         first_param: str | None = None,
         builtins_ok: set[str] | frozenset[str] = frozenset(),
         axis_names: set[str] | frozenset[str] = frozenset(),
+        einsums: tuple[dict[str, str], set[str]] = ({}, set()),
     ):
         self.site = site
         self.first_param = first_param
         self.builtins_ok = builtins_ok
         self.axis_names = axis_names
-        #: Uses of sizes by name.
+        #: How `expex.einsum` is spelled here: bare names, and modules it is an attribute of.
+        self.einsums = einsums
+        #: Calls rewritten to take axes by name.
         self.named = 0
         #: Inside a nested function or lambda: the sizes are those of the call it was
         #: created in (``__bn_call__``), not of whatever call is running when it runs.
         self.call: ast.expr | None = None
         #: Some nested function or lambda uses sizes: the body must capture its call.
         self.uses_call = False
-        #: Inside a nested ``def``: only sizes are rewritten; the rest stays plain Python.
+        #: Inside a nested ``def``: only sizes and axes are rewritten; the rest stays plain Python.
         self.plain = False
+        #: Variables of nested scopes: not the enclosing function's annotated variables.
+        self.hidden: set[str] = set()
 
     def _nested(self, node: ast.AST, body: Callable[[], Any], plain: bool) -> None:
-        """Visit a nested scope's body with its own names hiding the enclosing sizes."""
+        """Visit a nested scope's body with its own names hiding the enclosing sizes and variables."""
         bound = analysis.bound_names(node)
         names = self.axis_names - bound
         comp = isinstance(node, analysis.COMPS)  # runs right away, in the call
@@ -204,14 +223,14 @@ class _Exprs(ast.NodeTransformer):
         used = not comp and any(isinstance(m, ast.Name) and m.id in names for p in parts for m in ast.walk(p))
         if plain and not used:
             return  # a nested function that uses no size is left alone
-        saved = self.axis_names, self.call, self.plain
-        self.axis_names = names
+        saved = self.axis_names, self.call, self.plain, self.hidden
+        self.axis_names, self.hidden = names, self.hidden | bound
         if used:
             self.call, self.plain, self.uses_call = _name(CALL), self.plain or plain, True
         try:
             body()
         finally:
-            self.axis_names, self.call, self.plain = saved
+            self.axis_names, self.call, self.plain, self.hidden = saved
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> Any:
         # A nested function sees the sizes of the call it is defined in, as a closure
@@ -273,6 +292,12 @@ class _Exprs(ast.NodeTransformer):
             call.args.append(self.call)
         return call
 
+    def _var(self, v: Any) -> Any:
+        """A variable's name, unless a nested scope's own variable hides the enclosing one."""
+        if isinstance(v, str) and v.split(".")[0] in self.hidden:
+            return None
+        return v
+
     def visit_AnnAssign(self, node: ast.AnnAssign) -> Any:
         if node.value is not None:
             node.value = self.visit(node.value)
@@ -284,7 +309,60 @@ class _Exprs(ast.NodeTransformer):
             return ast.copy_location(self._with_call(_call("size_", node)), node)  # `T` as a value: its size
         return node
 
+    def _by_name(self, f: ast.expr) -> str | None:
+        """``"einsum"`` / ``"rearrange"`` if ``f`` is expex's, however it was imported."""
+        names, modules = self.einsums
+        if isinstance(f, ast.Name):
+            return names.get(f.id)
+        if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id in modules:
+            return f.attr if f.attr in ("einsum", "rearrange") else None
+        return None
+
     def visit_Call(self, node: ast.Call) -> Any:
+        which = self._by_name(node.func)
+        if which and not any(isinstance(a, ast.Starred) for a in node.args):
+            # expex.einsum(q, k, to=(B, T, S)): the operands' variable names find their
+            # annotations, and the names in `to` stay names
+            to = next((k.value for k in node.keywords if k.arg == "to"), None)
+            if to is not None and len(node.keywords) == 1:
+                self.named += 1
+                ops = [self.visit(a) for a in node.args]
+                variables: list[ast.expr] = [
+                    _constant(self._var(_operand_name(a)) or self._names(a)) for a in node.args
+                ]
+                if which == "rearrange" and len(ops) == 1:
+                    call = _call("rearrange_", ops[0], variables[0], _grouped(to), self.site(node))
+                else:
+                    call = _call(
+                        "einsum_", ast.Tuple(elts=ops, ctx=ast.Load()),
+                        ast.Tuple(elts=variables, ctx=ast.Load()), _grouped(to), self.site(node),
+                    )  # fmt: skip
+                return ast.copy_location(self._with_call(call), node)
+        if (
+            isinstance(node.func, ast.Attribute)
+            and node.func.attr == "rearrange"
+            and node.args
+            and not node.keywords
+            and all(self._axis_group(a) for a in node.args)
+            and any(isinstance(n, ast.Name) and n.id in self.axis_names for a in node.args for n in ast.walk(a))
+        ):
+            # x.rearrange(H, T, K): as expex.rearrange(x, to=(H, T, K))
+            self.named += 1
+            x = node.func.value
+            var = _constant(self._var(_operand_name(x)) or self._names(x))
+            to = _grouped(ast.Tuple(elts=list(node.args), ctx=ast.Load()))
+            call = _call("rearrange_", self.visit(x), var, to, self.site(node))
+            return ast.copy_location(self._with_call(call), node)
+        if self.axis_names and analysis.named_axes_call(node, self.axis_names):
+            # axis positions keep the names; everything else is visited as usual
+            method = isinstance(node.func, ast.Attribute) and node.func.attr in axes.AXIS_METHODS
+            node.func = self.visit(node.func)
+            if not method:
+                node.args = [self.visit(a) for a in node.args]
+            for k in node.keywords:
+                if k.arg not in axes.AXIS_KEYWORDS:
+                    k.value = self.visit(k.value)
+            return self._named(node)
         self.generic_visit(node)
         if self.plain:
             return node
@@ -306,6 +384,54 @@ class _Exprs(ast.NodeTransformer):
             # builtins that need a concrete value: staged versions handle traced ones
             node.func = ast.copy_location(_flow_attr(node.func.id + "_"), node.func)
         return node
+
+    def _axis_group(self, e: ast.expr) -> bool:
+        """Is ``e`` a name, or a product of names (``H * K``)?"""
+        if isinstance(e, ast.BinOp) and isinstance(e.op, ast.Mult):
+            return self._axis_group(e.left) and self._axis_group(e.right)
+        return isinstance(e.value if isinstance(e, ast.Starred) else e, ast.Name)
+
+    def _names(self, e: ast.expr | None) -> tuple[str, ...] | None:
+        """The axis names of an expression, when its syntax says: an einsum or rearrange's ``to``,
+        also through ``jnp.where`` and arithmetic (``jnp.where(m, expex.einsum(..., to=X), -inf)``)."""
+        operands: list[ast.expr] = []
+        e = _same_shape(e) if e is not None else e
+        if isinstance(e, ast.Call):
+            to = next((k.value for k in e.keywords if k.arg == "to"), None) if self._by_name(e.func) else None
+            if isinstance(e.func, ast.Attribute) and e.func.attr in ("einsum_", "rearrange_") and len(e.args) > 2:
+                to = e.args[2]  # already rewritten
+            if isinstance(e.func, ast.Attribute) and e.func.attr == "rearrange" and e.args and not e.keywords:
+                to = ast.Tuple(elts=list(e.args), ctx=ast.Load())  # x.rearrange(H, T, K)
+            if to is not None:
+                elts = to.elts if isinstance(to, (ast.Tuple, ast.List)) else [to]
+                names = tuple(x.id for x in elts if isinstance(x, ast.Name))
+                return names if len(names) == len(elts) else None
+            if isinstance(e.func, ast.Attribute) and e.func.attr == "where":
+                operands = e.args[1:]
+        elif isinstance(e, ast.BinOp) and not isinstance(e.op, ast.MatMult):
+            operands = [e.left, e.right]
+        elif isinstance(e, ast.UnaryOp):
+            operands = [e.operand]
+        return next((n for o in operands if (n := self._names(o))), None)
+
+    def _named(self, node: ast.Call) -> ast.expr:
+        """``x.sum(T)`` -> ``named_(x, "sum", (T,), {}, site, "x")``."""
+        self.named += 1
+        if isinstance(node.func, ast.Attribute) and node.func.attr in axes.AXIS_METHODS:
+            target: ast.expr = node.func.value
+            attr: ast.expr = ast.Constant(node.func.attr)
+            var = target.id if isinstance(target, ast.Name) else self._names(target)
+        else:
+            target, attr = node.func, ast.Constant(None)
+            first = node.args[0] if node.args else None
+            var = first.id if isinstance(first, ast.Name) else self._names(first)
+        kwargs = ast.Dict(
+            keys=[ast.Constant(k.arg) for k in node.keywords],
+            values=[k.value for k in node.keywords],
+        )
+        args = ast.Tuple(elts=list(node.args), ctx=ast.Load())
+        call = _call("named_", target, attr, args, kwargs, self.site(node), _constant(self._var(var)))
+        return ast.copy_location(self._with_call(call), node)
 
     def visit_Compare(self, node: ast.Compare) -> Any:
         # `if T == 6`, `n in (4, 5)`: a size may be symbolic (under the prover), where
@@ -575,6 +701,8 @@ class _Converter:
         if isinstance(base, ast.Name) and base.id not in self.locals:
             if base.id == FLOW or (isinstance(f, ast.Name) and hasattr(builtins, f.id) and f.id not in self.shadowed):
                 return None
+        if analysis.named_axes_call(call, self.axis_names):
+            return None
         sites: list[tuple[str, Any, list[ast.expr]]] = []
         receiver = self._rooted(f)
         if receiver is not None:
@@ -1334,6 +1462,48 @@ def _is_ret(e: ast.expr) -> bool:
     return isinstance(e, ast.Name) and e.id == RET
 
 
+def _constant(v: str | tuple[str, ...] | None) -> ast.expr:
+    """A name, or a tuple of names, as a literal."""
+    return ast.Tuple(elts=[ast.Constant(x) for x in v], ctx=ast.Load()) if isinstance(v, tuple) else ast.Constant(v)
+
+
+_ELEMENTWISE = frozenset(
+    "abs negative sign square sqrt exp expm1 log log1p sin cos tanh sigmoid erf floor ceil round clip "
+    "relu relu6 gelu silu swish elu selu celu leaky_relu softplus softmax log_softmax stop_gradient".split()
+)
+
+
+def _same_shape(a: ast.expr) -> ast.expr:
+    """``a`` without what keeps its shape: ``jnp.tanh(x) / 2`` is shaped as ``x``."""
+    while True:
+        if isinstance(a, ast.UnaryOp):
+            a = a.operand
+        elif isinstance(a, ast.BinOp) and not isinstance(a.op, ast.MatMult) and isinstance(a.right, ast.Constant):
+            a = a.left
+        elif isinstance(a, ast.BinOp) and not isinstance(a.op, ast.MatMult) and isinstance(a.left, ast.Constant):
+            a = a.right
+        elif (
+            isinstance(a, ast.Call)
+            and a.args
+            and isinstance(a.func, ast.Attribute)
+            and a.func.attr in _ELEMENTWISE
+            and not isinstance(a.args[0], ast.Starred)
+        ):
+            a = a.args[0]
+        else:
+            return a
+
+
+def _operand_name(a: ast.expr) -> str | None:
+    """An einsum operand's name for finding its annotation: ``q``, or ``self.wq`` for a field."""
+    a = _same_shape(a)
+    if isinstance(a, ast.Name):
+        return a.id
+    if isinstance(a, ast.Attribute) and isinstance(a.value, ast.Name):
+        return f"{a.value.id}.{a.attr}"
+    return None
+
+
 def convert(raw: Callable[..., Any]) -> Callable[..., Any]:
     """Return a control-flow-converted copy of ``raw``, or raise :class:`NotConverted`."""
     if not isinstance(raw, types.FunctionType):
@@ -1351,7 +1521,7 @@ def convert(raw: Callable[..., Any]) -> Callable[..., Any]:
     fdef = tree.body[0] if tree.body else None
     if not isinstance(fdef, ast.FunctionDef) or fdef.name != raw.__name__:
         raise NotConverted("could not locate the function definition in its source")
-    names = analysis.axis_names(raw, fdef)  # size names, used as sizes
+    names = analysis.axis_names(raw, fdef)  # size names, used as sizes or axes
     masks = analysis.mask_names(fdef.body) | {a.arg for a in ast.walk(fdef.args) if isinstance(a, ast.arg)}
     probe = _Converter(fdef, code.co_filename, set(getattr(raw, "__globals__", {})) | set(code.co_freevars))
     probe.axis_names = names
@@ -1484,11 +1654,12 @@ def _rewrite(tree: ast.Module, fdef: ast.FunctionDef, raw: Any) -> tuple[_Conver
     n_locals = conv.rewrite_annotations(fdef.body)
     exprs = _Exprs(
         conv.site, conv.first_param, conv.builtins_ok, (analysis.axis_names(raw, fdef) - conv.locals) | set(defs),
+        analysis.einsum_spellings(raw),
     )
     fdef.body = [exprs.visit(s) for s in fdef.body]
     if exprs.uses_call:  # nested functions see the sizes of the call they are defined in
         fdef.body.insert(0, _locate(ast.Assign(targets=[_name(CALL, store=True)], value=_call("call_")), fdef.body[0]))
-    n_locals += exprs.named  # sizes by name need the call's sizes, as checked locals do
+    n_locals += exprs.named  # axes by name need the call's sizes, as checked locals do
     conv.sizes = exprs.named
     conv.lifted = [srcs for _, srcs in lifted]
     conv.defs = defs

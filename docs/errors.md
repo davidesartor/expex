@@ -65,6 +65,8 @@ from expex import f32, i32, Static
 | [EX405](#ex405) | A size used in a helper defined outside the function |
 | [EX406](#ex406) | A size used by name in a body that is not converted |
 | [EX407](#ex407) | A size is not known in this call |
+| [EX408](#ex408) | An axis named by its size cannot be found |
+| [EX409](#ex409) | `expex.einsum` / `expex.rearrange` misused |
 | [EX410](#ex410) | An annotation used as a value |
 | [EX412](#ex412) | A declared size is never used |
 
@@ -979,6 +981,59 @@ EX407 ones(): the size N is not known in this call: only sizes that appear in th
 **Fix.** Only the sizes that appear in the arguments, or are computed from them in an
 annotation, are known in the body. Pass the size as an `int` parameter, or
 derive it in an annotation.
+
+<a id="ex408"></a>
+
+### EX408 · An axis named by its size cannot be found
+
+An axis is named by its size (`x.sum(T)`, `axis=T`), but the array has no axis
+of that size, or several, so the name does not say which.
+
+```python
+@expex.fn
+def row_sums[T](x: f32[T, T]) -> f32[T]:
+    return x.sum(T)
+
+try:
+    row_sums(jnp.ones((3, 3)))
+except expex.ShapeError as e:
+    print(e.code, e)
+```
+
+```
+EX408 T names more than one axis of `[T, T]`, so it cannot pick one. Give the axes different names, e.g. f32[T, S] with S for the second.
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex408
+```
+
+**Fix.** Give the axes different names in the annotation (`f32[T, S]`), or annotate the
+value so each axis has its own name; or use a position (`axis=1`).
+
+<a id="ex409"></a>
+
+### EX409 · `expex.einsum` / `expex.rearrange` misused
+
+`expex.einsum` or `expex.rearrange` is used where it cannot work: outside an
+`@expex.fn`, with a name twice in `to=`, with operands whose sizes disagree, or
+with a rearrangement that splits and merges at once.
+
+```python
+@expex.fn
+def gram[T, D](x: f32[T, D]) -> f32[T, T]:
+    return expex.einsum(x, x, to=(T, T))
+
+try:
+    gram(jnp.ones((3, 2)))
+except expex.ShapeError as e:
+    print(e.code, e)
+```
+
+```
+EX409 example.py:3: T appears more than once in `to`. Two axes need two names: annotate a copy of the operand with another one, e.g. `h2: f32[T, E] = h` for `to=(D, E)`.
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex409
+```
+
+**Fix.** Two axes need two names: annotate a copy of the operand with another name
+(`y: f32[S, D] = x`) and write `to=(T, S)`.
 
 <a id="ex410"></a>
 

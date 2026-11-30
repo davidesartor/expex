@@ -21,7 +21,7 @@ def rows_sum[R = 6](x: f32[R, 7]) -> f32[R]:
 @fn
 def board[B, Rows = 6, Cols = 7](x: f32[B, Rows, Cols]) -> f32[B, Cols]:
     empty = jnp.zeros((Rows, Cols))  # sizes
-    return (x + empty).sum(1)
+    return (x + empty).sum(Rows)  # an axis
 
 
 def test_a_fixed_size_is_matched_and_reused():
@@ -36,15 +36,15 @@ def test_a_fixed_size_is_matched_and_reused():
 def test_the_three_spellings():
     @fn
     def a[B, R = 6](x: f32[B, R]) -> f32[B]:
-        return x.sum(1)
+        return x.sum(R)
 
     @fn
     def b[B, R = Literal[6]](x: f32[B, R]) -> f32[B]:
-        return x.sum(1)
+        return x.sum(R)
 
     @fn
     def c[R: Literal[6], B](x: f32[B, R]) -> f32[B]:  # a bound: any position
-        return x.sum(1)
+        return x.sum(R)
 
     for f in (a, b, c):
         assert f(jnp.ones((2, 6))).tolist() == [6.0, 6.0]
@@ -55,7 +55,7 @@ def test_the_three_spellings():
     assert a.__type_params__[1].__default__ == 6 and a.__type_params__[1].has_default()
 
 
-def test_the_body_uses_it_as_a_size():
+def test_the_body_uses_it_as_a_size_and_as_an_axis():
     x = jnp.arange(2 * 6 * 7.0).reshape(2, 6, 7)
     assert jnp.allclose(board(x), x.sum(1))
     assert jax.jit(board)(x).shape == (2, 7)
@@ -69,7 +69,7 @@ def test_nested_functions_and_local_annotations_see_it():
         h: f32[R, C] = x * 2
 
         def row_total(r):
-            return r.sum() + jnp.zeros(()) * R
+            return r.sum(C) + jnp.zeros(()) * R
 
         return jax.vmap(row_total)(h)
 
@@ -159,7 +159,7 @@ def test_dim_classes_keep_working_alongside():
 
     @fn
     def f[H, W = 4](img: f32[H, W, RGB]) -> f32[H, W]:
-        return img.mean(2) + jnp.zeros(W)
+        return img.mean(RGB) + jnp.zeros(W)
 
     assert f(jnp.ones((2, 4, 3))).shape == (2, 4)
     with pytest.raises(ShapeError, match="axis 2 should be RGB, which is fixed at 3, but is 4"):
@@ -176,7 +176,7 @@ class Board[Rows = 6, Cols = 7]:
 
     @fn
     def heights(self) -> i32[Cols]:
-        return (self.cells != 0).sum(0)
+        return (self.cells != 0).sum(Rows)
 
     @fn
     def empty(self) -> i32[Rows, Cols]:

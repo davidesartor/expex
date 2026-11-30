@@ -40,11 +40,13 @@ def attend(q, k, v, heads):
 # expex
 @expex.fn
 def attend[T, S, H, K](q: f32[T, H * K], k: f32[S, H * K], v: f32[S, H * K], heads: H) -> f32[T, H * K]:
-    split = lambda x: x.reshape(x.shape[0], heads, -1)  # H * K into [H, K]
-    qh, kh, vh = split(q), split(k), split(v)
-    scores = jnp.einsum("thk,shk->hts", qh, kh) / jnp.sqrt(qh.shape[-1])
-    weights = jax.nn.softmax(scores, axis=-1)
-    return jnp.einsum("hts,shk->thk", weights, vh).reshape(q.shape)
+    qh = q.rearrange(H, T, K)
+    kh = k.rearrange(H, S, K)
+    vh = v.rearrange(H, S, K)
+    scores: f32[H, T, S] = expex.einsum(qh, kh, to=(H, T, S)) / jnp.sqrt(K)
+    weights: f32[H, T, S] = jax.nn.softmax(scores, axis=S)
+    out = expex.einsum(weights, vh, to=(H, T, K))
+    return out.rearrange(T, H * K)
 ```
 
 `heads: H` makes the argument the size `H`, and `K` is solved from each `H * K`
@@ -69,6 +71,7 @@ attend(): argument `k` does not match its annotation.
 
 | You write | You get | Guide |
 |---|---|---|
+| `f32[T + 1]`, `f32[heads, D // heads]`, `def f[R = 6]`, `x.sum(T)` | derived and fixed sizes, axes by name; helpers defined inside a call see its sizes | [Functions](docs/functions.md#sizes-and-axes-by-name) |
 | plain `if`, `while`, `for` | on traced values, become `lax.cond`, `lax.while_loop`, `lax.scan` | [Functions](docs/functions.md#plain-python-on-traced-values) |
 | `expex.prove(f)`, `pytest --expex pkg` | shapes proved for every size, also in CI | [Functions](docs/functions.md#proofs-without-data) |
 

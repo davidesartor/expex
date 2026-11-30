@@ -39,6 +39,8 @@ CODES = {
     "EX405": "A size used in a helper defined outside the function",
     "EX406": "A size used by name in a body that is not converted",
     "EX407": "A size is not known in this call",
+    "EX408": "An axis named by its size cannot be found",
+    "EX409": "`expex.einsum` / `expex.rearrange` misused",
     "EX410": "An annotation used as a value",
     "EX412": "A declared size is never used",
     "EX701": "The prover cannot invent a value",
