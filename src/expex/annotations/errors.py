@@ -1,0 +1,83 @@
+"""The exceptions expex raises, and the codes that link each one to the guide."""
+
+import re
+from typing import Any
+
+#: Where the guide's error page lives; each code is a section of it (``#ex101``).
+DOCS_URL = "https://github.com/davidesartor/expex/blob/main/docs/errors.md"
+
+#: Every code, with the title of its section. Hundreds group them: 1 checked calls,
+#: 2 traced values, 3 modules, 4 sizes and annotations, 8 decorators and settings.
+CODES = {
+    "EX101": "An argument does not match its annotation",
+    "EX102": "The return value does not match its annotation",
+    "EX201": "A traced value where Python needs a concrete one",
+    "EX202": "A static parameter or a size is traced",
+    "EX302": "A field is missing",
+    "EX401": "A malformed annotation",
+    "EX402": "An annotation uses an undefined name",
+    "EX403": "A size expression cannot be parsed",
+    "EX404": "A fixed size is declared wrongly",
+    "EX410": "An annotation used as a value",
+    "EX412": "A declared size is never used",
+    "EX803": "`expex.config` has no such setting",
+}
+
+_SEE = re.compile(r"\n[ \t]*see \S+#ex\d{3}$", re.M)
+_CODE = re.compile(r"EX\d{3}")
+
+
+class ShapeError(TypeError):
+    """A value does not match the shape/dtype annotation it was declared with."""
+
+    #: The error's code (``EX101``), the section of ``docs/errors.md`` that explains it.
+    code: str | None = None
+
+
+class StageError(TypeError):
+    """A value that must be known at trace time was traced (or vice versa)."""
+
+    #: The error's code (``EX201``), the section of ``docs/errors.md`` that explains it.
+    code: str | None = None
+
+
+class Mismatch(Exception):
+    """Internal: raised while matching a value against a spec."""
+
+    def __init__(self, path: str, spec: object, value: object, reason: str):
+        super().__init__(reason)
+        self.path = path
+        self.spec = spec
+        self.value = value
+        self.reason = reason
+
+
+def see(code: str) -> str:
+    """The line that ends a message with code ``code``: where the guide explains the fix."""
+    return f"  see {DOCS_URL}#{code.lower()}"
+
+
+def strip_see(text: str) -> str:
+    """``text`` without the "see ..." lines of the errors it quotes."""
+    return _SEE.sub("", text)
+
+
+def coded[E: BaseException](code: str, err: E) -> E:
+    """Give ``err`` the code ``code``: as ``err.code``, and as a last line linking to the guide."""
+    msg = strip_see(str(err.args[0])) if err.args else ""
+    err.args = (f"{msg}\n{see(code)}" if msg else see(code).strip(), *err.args[1:])
+    setattr(err, "code", code)
+    return err
+
+
+def coded_note(code: str, err: BaseException, note: str) -> None:
+    """Add ``note`` to someone else's exception (JAX's, Python's), with the code's link."""
+    err.add_note(f"{note}\n{see(code)}")
+    if code_of(err) is None:
+        setattr(err, "code", code)
+
+
+def code_of(err: BaseException | None) -> str | None:
+    """The expex code of ``err`` (``"EX101"``), or None."""
+    code: Any = getattr(err, "code", None)
+    return code if isinstance(code, str) and _CODE.fullmatch(code) else None
