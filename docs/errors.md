@@ -7,7 +7,8 @@ message ends with a link to the section of this page that explains it:
   see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex101
 ```
 
-The code is also `e.code` on the exception. Some errors are JAX's or Python's own
+The code is also `e.code` on the exception and `report.code` on a failed
+[`expex.prove`](functions.md) report. Some errors are JAX's or Python's own
 (`TracerBoolConversionError`, `NameError`): expex adds a note to them, ending
 with the link, and sets `e.code` too.
 
@@ -48,6 +49,14 @@ from expex import f32, i32, Static
 | [EX404](#ex404) | A fixed size is declared wrongly |
 | [EX410](#ex410) | An annotation used as a value |
 | [EX412](#ex412) | A declared size is never used |
+
+**7xx · The prover and the tools**
+
+| Code | Error |
+|---|---|
+| [EX701](#ex701) | The prover cannot invent a value |
+| [EX704](#ex704) | The function raised while traced on abstract inputs |
+| [EX705](#ex705) | A tool was given something it cannot inspect |
 
 **8xx · Decorators and settings**
 
@@ -126,7 +135,8 @@ EX102 shift(): the return value does not match its annotation.
 ```
 
 **Fix.** Either the body or the annotation is wrong: here the result has `T - 1` rows, so
-declare `-> f32[T - 1]`, or pad the result back to `T`.
+declare `-> f32[T - 1]`, or pad the result back to `T`. `expex.prove(shift)`
+finds these without running the function.
 
 ## 2xx · Traced values, control flow and keys
 
@@ -421,6 +431,85 @@ EX412 total: the size M is declared (a type parameter) but never used, neither i
 ```
 
 **Fix.** Remove it, or use it in an annotation or in the body.
+
+## 7xx · The prover and the tools
+
+<a id="ex701"></a>
+
+### EX701 · The prover cannot invent a value
+
+The prover needs an example value for a parameter and cannot invent one: a
+`Static` or plain parameter with no default, a method proved without an
+instance. The report is `unchecked`.
+
+```python
+@expex.fn
+def act[N](x: f32[N], kind: Static[str]) -> f32[N]:
+    return jnp.tanh(x) if kind == "tanh" else x
+
+report = expex.prove(act)
+print(report.code, report)
+```
+
+```
+EX701 example.act: unchecked
+    Static parameter `kind` has no default, so the prover cannot invent a value for it. Add @fn(examples={"kind": [...]}).
+    see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex701
+```
+
+**Fix.** Give the parameter values to try, `@expex.fn(examples={"kind": ["tanh", "id"]})`,
+or a default; prove a method on an instance, `expex.prove(model.method)`.
+
+<a id="ex704"></a>
+
+### EX704 · The function raised while traced on abstract inputs
+
+The function raised an error that is not a shape error while the prover traced
+it on abstract inputs: usually JAX rejecting the shapes of an operation (a
+matmul of mismatched sizes). The report is `error`, with JAX's message.
+
+```python
+@expex.fn
+def pool[T, D](x: f32[T, D]) -> f32[D]:
+    weights = jax.nn.softmax(x.sum(-1))
+    return weights @ x[1:]
+
+report = expex.prove(pool)
+print(report.code, report)
+```
+
+```
+EX704 example.pool: error
+    the function raised while being traced on abstract inputs (D=2, T=3):
+        TypeError: dot_general requires contracting dimensions to have the same shape, got (3,) and (2,).
+        expex: in pool(x: f32[3, 2])  [T=3, D=2]
+    see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex704
+```
+
+**Fix.** The message says at which sizes it failed and what JAX objected to: here
+`weights` has `T` elements and `x[1:]` has `T - 1` rows.
+
+<a id="ex705"></a>
+
+### EX705 · A tool was given something it cannot inspect
+
+A tool (`expex.prove`) is given something it cannot inspect: not an
+`@expex.fn`, or a function without source.
+
+```python
+try:
+    expex.prove(42)
+except TypeError as e:
+    print(e.code, e)
+```
+
+```
+EX705 cannot prove 42: expected an @fn function, a module or a name
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex705
+```
+
+**Fix.** Pass an `@expex.fn` function, a struct method (`Model.__call__`, or
+`model.__call__` bound to an instance), a module, or the name of one.
 
 ## 8xx · Decorators and settings
 

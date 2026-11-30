@@ -7,7 +7,8 @@ from typing import Any
 DOCS_URL = "https://github.com/davidesartor/expex/blob/main/docs/errors.md"
 
 #: Every code, with the title of its section. Hundreds group them: 1 checked calls,
-#: 2 traced values, 3 modules, 4 sizes and annotations, 8 decorators and settings.
+#: 2 traced values, 3 modules, 4 sizes and annotations,
+#: 7 the prover and the tools, 8 decorators and settings.
 CODES = {
     "EX101": "An argument does not match its annotation",
     "EX102": "The return value does not match its annotation",
@@ -23,6 +24,12 @@ CODES = {
     "EX404": "A fixed size is declared wrongly",
     "EX410": "An annotation used as a value",
     "EX412": "A declared size is never used",
+    "EX701": "The prover cannot invent a value",
+    "EX702": "Holds at the sizes tried, but not proved",
+    "EX703": "No sizes satisfy the constraints",
+    "EX704": "The function raised while traced on abstract inputs",
+    "EX705": "A tool was given something it cannot inspect",
+    "EX706": "An unknown size or parameter given to a tool",
     "EX802": "`@expex.random` above `@jax.jit`",
     "EX803": "`expex.config` has no such setting",
 }

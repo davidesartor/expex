@@ -512,6 +512,9 @@ def test_batch_annotation():
     assert "traj: Batch[Step, T, N]" in repr(total)
     with pytest.raises(ShapeError, match=r"declared  traj.reward: f32\[T, N\]"):
         total(Step(jnp.ones((6, 3, 4)), jnp.ones((6, 2)), keys), jnp.ones((3, 4)))
+    from expex import prove
+
+    assert prove(total).status == "proved"
 
 
 def test_hints():

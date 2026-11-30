@@ -4,7 +4,7 @@ import copy
 from typing import Any, Callable, overload
 
 from .annotations.errors import coded
-from .function import Fn, P, Param, R
+from .function import REGISTRY, Fn, P, Param, R
 
 
 @overload
@@ -13,20 +13,25 @@ def fn(f: Callable[P, R], /) -> Fn[P, R]: ...
 def fn(
     *,
     random: bool = False,
+    examples: dict[str, Any] | None = None,
+    in_prover: bool = True,
 ) -> Callable[[Callable[P, R]], Fn[P, R]]: ...
 def fn(
     f: Any = None,
     /,
     *,
     random: bool = False,
+    examples: dict[str, Any] | None = None,
+    in_prover: bool = True,
 ) -> Any:
     """Make a function's shape annotations real."""
     def wrap(raw: Callable[..., Any]) -> Fn[Any, Any]:
         flags: dict[str, bool | None] = {}
         if isinstance(raw, Fn):
             flags = {"random": raw.random}
+            REGISTRY.discard(raw)
             raw = raw.raw
-        out = Fn(raw)
+        out = Fn(raw, in_prover=in_prover, examples=examples)
         vars(out).update(flags)
         if random:
             out.random = True
@@ -49,9 +54,12 @@ def _flagged(f: Any, flag: str) -> Any:
         g = copy.copy(f)
         g.params = {k: Param(p.name, p.spec, p.kind, p.default) for k, p in f.params.items()}
         g._declared = set(f._declared)
+        g.examples = dict(f.examples)
+        REGISTRY.discard(f)
     else:
         g = fn(f)
     setattr(g, flag, True)
+    REGISTRY.add(g)
     return g
 
 

@@ -7,6 +7,7 @@ import jax
 import jax.numpy as jnp
 import pytest
 
+import expex
 from expex import Dim, ShapeError, f32, fn, i32
 
 R = 3  # a global of the same name: the type parameter's R is its own
@@ -49,6 +50,7 @@ def test_the_three_spellings():
         assert f(jnp.ones((2, 6))).tolist() == [6.0, 6.0]
         with pytest.raises(ShapeError, match="axis 1 should be R, which is fixed at 6, but is 5"):
             f(jnp.ones((2, 5)))
+        assert expex.prove(f).ok
     assert "R = 6" in a.signature and "R = 6" in b.signature and "R = 6" in c.signature
     assert a.__type_params__[1].__default__ == 6 and a.__type_params__[1].has_default()
 
@@ -72,6 +74,19 @@ def test_arithmetic_on_a_fixed_size():
 
     assert pad.signature == "pad[R = 6](x: f32[R]) -> f32[R + 1]"
     assert pad(jnp.ones(6)).shape == (7,) and mix(jnp.ones((3, 6))).shape == (9,)
+    assert expex.prove(pad).ok and expex.prove(mix).ok
+
+
+def test_the_prover_treats_it_as_a_constant():
+    assert expex.prove(board).ok
+    assert expex.prove(rows_sum).ok
+
+    @fn
+    def wrong[R = 6](x: f32[R, 7]) -> f32[R]:
+        return x[1:].sum(1)
+
+    report = expex.prove(wrong)
+    assert not report.ok and "axis 0 should be R, which is fixed at 6, but is 5" in str(report)
 
 
 def test_a_global_of_the_same_name_is_not_used():
@@ -135,6 +150,7 @@ def test_dim_classes_keep_working_alongside():
     assert f(jnp.ones((2, 4, 3))).shape == (2, 4)
     with pytest.raises(ShapeError, match="axis 2 should be RGB, which is fixed at 3, but is 4"):
         f(jnp.ones((2, 4, 4)))
+    assert expex.prove(f).ok
 
 
 # --------------------------------------------------------------------- structs
@@ -161,6 +177,7 @@ def test_a_class_s_fixed_sizes():
     b = Board(jnp.zeros((6, 7), jnp.int32).at[5, 2].set(1))
     assert b.heights().tolist() == [0, 0, 1, 0, 0, 0, 0]
     assert b.empty().shape == (6, 7)
+    assert expex.prove(Board.heights).ok and expex.prove(Board.empty).ok
     with pytest.raises(ShapeError) as e:
         Board(jnp.zeros((5, 7), jnp.int32)).heights()
     assert "declared  self.cells: i32[Rows, Cols]" in str(e.value)

@@ -29,7 +29,7 @@ from .dims import (
     param_dim,
     short_dtype,
 )
-from .errors import Mismatch, code_of, coded
+from .errors import Mismatch, code_of, coded, strip_see
 from .expr import Expr
 from .sym import dropped, evaluate, import_hint, texts
 from .types import ArrayAnn, BatchAnn, DType, KeyAnn, StaticAnn
@@ -46,6 +46,10 @@ def join(path: str, name: str) -> str:
     return f"{path}.{name}" if path else name
 
 
+class Unsynthesizable(Exception):
+    """The prover cannot invent an example value for this spec."""
+
+
 class Spec:
     """Base class. ``leafy`` is True if the spec constrains anything."""
 
@@ -57,6 +61,9 @@ class Spec:
     def walk(self, value: Any, path: str, visit: Visit) -> Any:
         """Rebuild ``value`` with ``visit(spec, leaf, path)`` applied to array leaves."""
         return value
+
+    def abstract(self, ctx: Any, path: str) -> Any:
+        raise Unsynthesizable(path)
 
     def names(self, into: set[str]) -> None:
         """Collect free dimension names (``*Name`` for variadics)."""
@@ -129,6 +136,9 @@ class ArraySpec(Spec):
     def walk(self, value: Any, path: str, visit: Visit) -> Any:
         return visit(self, value, path)
 
+    def abstract(self, ctx: Any, path: str) -> Any:
+        return jax.ShapeDtypeStruct(ctx.shape(self.dims), ctx.dtype(self.dtype))
+
     def names(self, into: set[str]) -> None:
         _dims_names(self.dims, into)
 
@@ -174,6 +184,9 @@ class KeySpec(Spec):
 
     def walk(self, value: Any, path: str, visit: Visit) -> Any:
         return visit(self, value, path)
+
+    def abstract(self, ctx: Any, path: str) -> Any:
+        return ctx.key(ctx.shape(self.dims))
 
     def names(self, into: set[str]) -> None:
         _dims_names(self.dims, into)
@@ -318,6 +331,9 @@ class NoneSpec(Spec):
         if value is not None:
             raise Mismatch(path, self, value, f"expected None, got {describe(value)}.")
 
+    def abstract(self, ctx: Any, path: str) -> Any:
+        return None
+
 
 class OpaqueSpec(Spec):
     """Anything expex does not look into."""
@@ -358,6 +374,9 @@ class TupleSpec(Spec):
     def walk(self, value: Any, path: str, visit: Visit) -> Any:
         return tuple(s.walk(v, f"{path}[{i}]", visit) for i, (s, v) in enumerate(zip(self.elems, value)))
 
+    def abstract(self, ctx: Any, path: str) -> Any:
+        return tuple(s.abstract(ctx, f"{path}[{i}]") for i, s in enumerate(self.elems))
+
     def names(self, into: set[str]) -> None:
         for s in self.elems:
             s.names(into)
@@ -388,6 +407,10 @@ class SeqSpec(Spec):
     def walk(self, value: Any, path: str, visit: Visit) -> Any:
         return type(value)(self.elem.walk(v, f"{path}[{i}]", visit) for i, v in enumerate(value))
 
+    def abstract(self, ctx: Any, path: str) -> Any:
+        ctx.lists.append(path)
+        return self.kind(self.elem.abstract(ctx, f"{path}[{i}]") for i in range(ctx.list_length))
+
     def names(self, into: set[str]) -> None:
         self.elem.names(into)
 
@@ -410,6 +433,9 @@ class DictSpec(Spec):
 
     def walk(self, value: Any, path: str, visit: Visit) -> Any:
         return {k: self.value.walk(v, f"{path}[{k!r}]", visit) for k, v in value.items()}
+
+    def abstract(self, ctx: Any, path: str) -> Any:
+        return {k: self.value.abstract(ctx, f"{path}[{k!r}]") for k in ("a", "b")}
 
     def names(self, into: set[str]) -> None:
         self.value.names(into)
@@ -473,6 +499,12 @@ class UnionSpec(Spec):
                     return o.walk(value, path, visit)
             return value
         return opt.walk(value, path, visit)
+
+    def abstract(self, ctx: Any, path: str) -> Any:
+        for opt in self.options:
+            if not isinstance(opt, NoneSpec):
+                return opt.abstract(ctx, path)
+        return None
 
     def names(self, into: set[str]) -> None:
         for o in self.options:
@@ -587,6 +619,27 @@ class StructSpec(Spec):
                 out.append((_rename(inv, mapping), back))
         return out
 
+    def assumptions(self) -> list[Expr]:
+        """The invariants with field names replaced by the class's defaults (for the prover)."""
+        out = []
+        defaults: dict[str, Any] = {}
+        if dataclasses.is_dataclass(self.cls):
+            defaults = {f.name: f.default for f in dataclasses.fields(self.cls)}
+        else:
+            defaults = dict(getattr(self.cls, "_field_defaults", {}))
+        for inv, back in self.invariants:
+            mapping = {}
+            for n in inv.names:
+                if n in back:
+                    mapping[n] = back[n]
+                elif isinstance(defaults.get(n), int) and not isinstance(defaults.get(n), bool):
+                    mapping[n] = str(defaults[n])
+            if len(mapping) == len(inv.names) and all(v.isidentifier() or v.isdigit() for v in mapping.values()):
+                out.append(_rename(inv, mapping))
+        for s in self.fields.values():
+            out += _assumptions_of(s)
+        return out
+
     def __str__(self) -> str:
         return self.label
 
@@ -630,6 +683,20 @@ class StructSpec(Spec):
             return value
         return rebuild(value, **new)  # a dataclass, a NamedTuple, or a plain object
 
+    def abstract(self, ctx: Any, path: str) -> Any:
+        kwargs = {}
+        defaults = _field_defaults(self.cls)
+        for name, s in self.fields.items():
+            if not s.leafy or isinstance(s, StaticSpec):
+                if name in defaults:
+                    continue
+                raise Unsynthesizable(join(path, name))
+            kwargs[name] = s.abstract(ctx, join(path, name))
+        try:
+            return rebuild(self.cls, **kwargs)
+        except Exception as e:
+            raise Unsynthesizable(f"{path} ({self.cls.__name__}: {strip_see(str(e))})") from None
+
     def names(self, into: set[str]) -> None:
         for s in self.fields.values():
             s.names(into)
@@ -641,6 +708,23 @@ class StructSpec(Spec):
             self.label,
             invariants=self.invariants,
         )
+
+
+def _field_defaults(cls: type) -> set[str]:
+    if dataclasses.is_dataclass(cls):
+        return {
+            f.name
+            for f in dataclasses.fields(cls)
+            if f.default is not dataclasses.MISSING
+            or f.default_factory is not dataclasses.MISSING
+            or not f.init
+        }
+    return set(getattr(cls, "_field_defaults", {}))
+
+
+# --------------------------------------------------------------------------
+# Parsing annotations
+# --------------------------------------------------------------------------
 
 
 def _struct_fields(cls: type) -> list[str] | None:
@@ -906,6 +990,21 @@ def parse(ann: Any, subst: dict[Any, Any] | None = None, _stack: tuple[type, ...
             if any(s.leafy for s in fields.values()):
                 return StructSpec(cls, fields, label, inner)
     return OpaqueSpec(ann)
+
+
+def _assumptions_of(spec: Spec) -> list[Expr]:
+    """Struct invariants anywhere inside ``spec``, over its dimensions."""
+    if isinstance(spec, StructSpec):
+        return spec.assumptions()
+    out: list[Expr] = []
+    for attr in ("elems", "options"):
+        for s in getattr(spec, attr, ()):
+            out += _assumptions_of(s)
+    for attr in ("elem", "value"):
+        s = getattr(spec, attr, None)
+        if isinstance(s, Spec):
+            out += _assumptions_of(s)
+    return out
 
 
 def fields(spec: Spec, value: Any, path: str = "") -> Iterator[tuple[str, Spec, Any]]:

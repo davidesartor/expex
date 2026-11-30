@@ -74,6 +74,34 @@ ShapeError: ... axis 1 is 8, but no size of K makes `H * K` equal 8 (with H=3).
 (Arithmetic in annotations works because Python 3.14
 evaluates annotations lazily: expex reads them as written.)
 
+## Proofs without data
+
+`expex.prove` traces a function with symbolic sizes, so a passing proof holds for
+every size:
+
+```python
+@expex.fn
+def diff[T, D](xs: f32[T, D]) -> f32[T, D]:
+    return xs[1:] - xs[:-1]
+
+print(expex.prove(diff))
+```
+
+```
+diff: failed
+    diff(): the return value does not match its annotation.
+
+        declared  -> f32[T, D]
+        returned     f32[T - 1, D]
+
+        axis 0 of `return` should be T, but is T - 1.
+    ...
+```
+
+Parameters such as `heads: int` are tried at a few values
+(ints at 1 and 2, bools both ways, every `Literal` and enum value); others take
+`@expex.fn(examples={"name": [...]})`. Prove a whole package with `pytest --expex pkg`.
+
 ## Annotation syntax
 
 Every kind of annotation, in one signature:

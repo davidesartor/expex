@@ -31,11 +31,12 @@ from .annotations.types import (
 from .decorators import fn, random
 from .function import Fn, config
 from .keys import key, rng, seed
+from .tools.prove import Report, prove
 from . import tools  # isort: skip
 
 __all__ = [
     # decorate
-    "fn", "random",
+    "fn", "random", "prove",
     # annotate
     "f16", "f32", "f64", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "c64", "c128",
     "Arr", "Bool", "Int", "UInt", "Float", "Complex", "Inexact", "Num",
@@ -45,7 +46,7 @@ __all__ = [
     # tools
     "tools", "config",
     # types and errors
-    "Fn", "ShapeError", "StageError",
+    "Fn", "Report", "ShapeError", "StageError",
 ]  # fmt: skip
 
 __version__ = "0.1.0"

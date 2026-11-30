@@ -7,6 +7,7 @@ import pytest
 import jax
 import jax.numpy as jnp
 
+import expex
 from expex import ShapeError, Static, f32, fn
 
 
@@ -40,6 +41,15 @@ def test_inconsistent_instance_is_reported():
         bad(jnp.ones((2, 3)))
 
 
+def test_methods_are_proved_without_an_instance():
+    assert expex.prove(Linear.__call__).status == "proved"
+    r = expex.prove(Linear.wrong)
+    assert r.status == "failed" and "returned     f32[B, O]" in r.detail
+    # and with one
+    lin = Linear(jnp.ones((5, 3)), jnp.zeros(5))
+    assert expex.prove(lin.__call__).status == "proved"
+
+
 def test_method_lift_jit_and_grad():
     lin = Linear(jnp.ones((5, 3)), jnp.zeros(5))
     assert jax.jit(lin.__call__)(jnp.ones((2, 3))).shape == (2, 5)
@@ -57,6 +67,7 @@ def test_plain_classes_are_unaffected():
             return x * self.k
 
     assert Plain().call(jnp.ones(3)).shape == (3,)
+    assert expex.prove(Plain.call).status == "unchecked"
 
 
 def test_stacked_model():
@@ -72,6 +83,7 @@ def test_stacked_model():
 
     mlp = MLP(Linear(jnp.ones((8, 3)), jnp.zeros(8)), Linear(jnp.ones((2, 8)), jnp.zeros(2)))
     assert mlp(jnp.ones((4, 3))).shape == (4, 2)
+    assert expex.prove(MLP.__call__).status == "proved"
     broken = MLP(Linear(jnp.ones((8, 3)), jnp.zeros(8)), Linear(jnp.ones((2, 7)), jnp.zeros(2)))
     with pytest.raises(ShapeError, match="H is 8"):
         broken(jnp.ones((4, 3)))

@@ -85,3 +85,12 @@ def test_jax_jit_takes_the_key_as_an_argument():
     with pytest.raises(expex.StageError, match="key=key"):
         jnoise(jnp.zeros(3))
 
+
+def test_random_functions_are_provable():
+    assert expex.prove(noise).status == "proved"
+
+    @fn
+    def caller[D](x: f32[D]) -> f32[D]:
+        return noise(x)  # not itself random, but calls one
+
+    assert expex.prove(caller).status == "proved"

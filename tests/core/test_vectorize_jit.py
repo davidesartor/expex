@@ -10,6 +10,7 @@ import functools
 import jax
 import jax.numpy as jnp
 
+import expex
 from expex import ShapeError, Static, f32, fn
 
 
@@ -55,3 +56,4 @@ def test_methods_can_name_their_own_class():
     assert Poly.zeros(jnp.ones(4)).c.shape == (4,)
     with pytest.raises(ShapeError, match=r"declared  return.c: f32\[\*B, K\]"):
         p.bad()
+    assert expex.prove(Poly.zeros).status == "proved"

@@ -8,7 +8,8 @@ import os
 import re
 import textwrap
 import types
-from typing import Any, Callable, Concatenate, Generic, ParamSpec, TypeVar, overload
+import weakref
+from typing import TYPE_CHECKING, Any, Callable, Concatenate, Generic, ParamSpec, TypeVar, overload
 
 import jax
 import numpy as np
@@ -18,8 +19,10 @@ from . import keys
 from .annotations import messages, sym
 from .annotations.dims import DExpr, DName, Env, resolve
 from .annotations.errors import Mismatch, StageError, code_of, coded
-from .annotations.spec import OpaqueSpec, SizeSpec, Spec, StaticSpec, _class_annotations, _struct_fields, parse, parse_owner, size_param, static_type
+from .annotations.spec import OpaqueSpec, SizeSpec, Spec, StaticSpec, _assumptions_of, _class_annotations, _struct_fields, parse, parse_owner, size_param, static_type
 
+if TYPE_CHECKING:
+    from .tools.prove import Report
 
 _BatchTracer: Any = ()
 try:  # private, but there is no public way to ask "is this value being vmapped?"
@@ -70,6 +73,10 @@ class _Scoped:
 
 
 config = Config()
+
+#: Every live ``Fn``; used by the prover to find functions to check.
+REGISTRY: "weakref.WeakSet[Fn[Any, Any]]" = weakref.WeakSet()
+
 
 class Param:
     __slots__ = ("name", "spec", "kind", "default")
@@ -166,6 +173,9 @@ class Fn(Generic[P, R]):
     def __init__(
         self,
         raw: Callable[P, R],
+        *,
+        in_prover: bool = True,
+        examples: dict[str, Any] | None = None,
     ):
         functools.update_wrapper(self, raw)
         self.raw = raw
@@ -173,6 +183,8 @@ class Fn(Generic[P, R]):
         #: Set by ``@expex.random``: the function gets an implicit PRNG key.
         self.random = False
         self.name: str = getattr(raw, "__qualname__", getattr(raw, "__name__", repr(raw)))
+        self.in_prover = in_prover
+        self.examples = dict(examples or {})
         self._sig = sym.signature(raw)
         # what inspect.signature (and so jax.jit) sees: evaluating the raw
         # annotations would fail on size arithmetic such as f32[n] or f32[T + 1]
@@ -228,6 +240,8 @@ class Fn(Generic[P, R]):
         self._declared = declared
         self._index()
 
+        REGISTRY.add(self)
+
     def _index(self) -> None:
         """Derive lookup tables from ``self.params`` (re-run if a spec changes)."""
         declared = self._declared
@@ -262,6 +276,12 @@ class Fn(Generic[P, R]):
                 f"neither a size of the signature, nor an int parameter, nor a field of self."
             ))
         self.input_names -= set(self.static_refs) | set(self.field_refs)
+        #: Invariants of the structs among the inputs: the prover may assume them.
+        self.assumed: list[Any] = []
+        for prm in self.params.values():
+            for e in _assumptions_of(prm.spec):
+                if e.names <= self.input_names and e not in self.assumed:
+                    self.assumed.append(e)
         self._check_inputs = [
             (n, p.spec) for n, p in self.params.items() if p.spec.leafy
         ]
@@ -523,6 +543,14 @@ class Fn(Generic[P, R]):
             else:
                 out[name] = {k: spec.walk(x, k, visit) for k, x in v.items()}
         return out
+
+    # ----------------------------------------------------------------- prove
+
+    def check(self, **examples: Any) -> "Report":
+        """Prove the declared shapes for all sizes. See :func:`expex.prove`."""
+        from .tools.prove import prove
+
+        return prove(self, examples=examples or None)
 
     # ------------------------------------------------------------------ misc
 

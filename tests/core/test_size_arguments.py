@@ -76,3 +76,7 @@ def test_a_tuple_of_sizes():
             grid(bad)
     with pytest.raises(ShapeError, match=r"axis 0 should be H \* 2 = 4 \(with H=2\), but is 6"):
         tiles(jnp.ones((6, 6, 3)), (2, 3))
+
+
+def test_size_arguments_are_proved():
+    assert expex.prove(split).ok and expex.prove(zeros).ok and expex.prove(grid).ok
