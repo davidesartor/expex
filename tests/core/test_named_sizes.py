@@ -59,6 +59,7 @@ def test_the_body_uses_it_as_a_size_and_as_an_axis():
     x = jnp.arange(2 * 6 * 7.0).reshape(2, 6, 7)
     assert jnp.allclose(board(x), x.sum(1))
     assert jax.jit(board)(x).shape == (2, 7)
+    assert board.vectorize(jnp.ones((3, 2, 6, 7))).shape == (3, 2, 7)
     with pytest.raises(ShapeError, match="axis 2 should be Cols, which is fixed at 7, but is 8"):
         board(jnp.ones((2, 6, 8)))
 

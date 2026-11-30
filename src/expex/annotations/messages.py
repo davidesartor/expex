@@ -85,7 +85,7 @@ def hint(f: Fn[Any, Any], m: Mismatch, role: str, env: Env) -> str:
         extra = len(shape) - rank
         return (
             f"`{m.path}` has {extra} extra leading ax{'is' if extra == 1 else 'es'}. To map "
-            f"over {'it' if extra == 1 else 'them'}, call jax.vmap({f.name})(...)."
+            f"over {'it' if extra == 1 else 'them'}, call {f.name}.vectorize(...)."
         )
     if len(shape) == rank and rank > 1:
         want_shape = []

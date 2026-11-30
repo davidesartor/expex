@@ -14,6 +14,8 @@ CODES = {
     "EX102": "The return value does not match its annotation",
     "EX103": "An annotated local variable does not match",
     "EX104": "A constraint on the sizes is violated",
+    "EX105": "The batch axes of the arguments do not broadcast",
+    "EX106": "A variadic shape cannot be vectorized",
     "EX201": "A traced value where Python needs a concrete one",
     "EX202": "A static parameter or a size is traced",
     "EX203": "A condition is an array, not a single True/False",

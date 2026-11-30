@@ -31,6 +31,8 @@ from expex import f32, i32, Static
 | [EX102](#ex102) | The return value does not match its annotation |
 | [EX103](#ex103) | An annotated local variable does not match |
 | [EX104](#ex104) | A constraint on the sizes is violated |
+| [EX105](#ex105) | The batch axes of the arguments do not broadcast |
+| [EX106](#ex106) | A variadic shape cannot be vectorized |
 
 **2xx · Traced values, control flow and keys**
 
@@ -122,7 +124,7 @@ EX101 scale(): argument `w` does not match its annotation.
 
 **Fix.** Pass arrays whose sizes agree, or fix the annotation if it is the annotation
 that is wrong. The hint under the message covers the usual causes: an extra
-leading axis, permuted axes, or a 64-bit
+leading axis (map over it with `f.vectorize(...)`), permuted axes, or a 64-bit
 NumPy array where `f32` is declared (`jnp.asarray(x, jnp.float32)`).
 
 <a id="ex102"></a>
@@ -228,6 +230,64 @@ EX104 split_heads(): constraint `D % heads == 0` is violated (D=8, heads=3).
 
 **Fix.** Call the function with sizes that satisfy the constraint (here a `heads` that
 divides `D`). If the constraint is stricter than the body needs, relax it.
+
+<a id="ex105"></a>
+
+### EX105 · The batch axes of the arguments do not broadcast
+
+A call is mapped over extra leading axes (automatically, or with
+`f.vectorize(...)`), and the extra axes of the arguments do not broadcast
+against each other.
+
+```python
+@expex.fn
+def dot[N](a: f32[N], b: f32[N]) -> f32:
+    return a @ b
+
+try:
+    dot.vectorize(jnp.ones((2, 3)), jnp.ones((4, 3)))
+except expex.ShapeError as e:
+    print(e.code, e)
+```
+
+```
+EX105 dot.vectorize(): the batch axes of the arguments do not broadcast.
+
+    a: f32[2, 3]  = batch [2] + f32[N]
+    b: f32[4, 3]  = batch [4] + f32[N]
+
+    dot[N](a: f32[N], b: f32[N]) -> f32[()]
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex105
+```
+
+**Fix.** Give the arguments batch axes that broadcast (equal, or 1): here `[2]` and
+`[4]` do not. Add an axis to one of them (`a[:, None]`) to get every pair.
+
+<a id="ex106"></a>
+
+### EX106 · A variadic shape cannot be vectorized
+
+An argument whose annotation has a variadic shape (`f32[*S]`, `f32[...]`) is
+mapped over: its batch axes cannot be told apart from its own axes.
+
+```python
+@expex.fn
+def total[*S](x: f32[*S]) -> f32:
+    return x.sum()
+
+try:
+    total.vectorize(jnp.ones((2, 3)))
+except TypeError as e:
+    print(e.code, e)
+```
+
+```
+EX106 total.vectorize(): `x: f32[*S]` has a variadic shape, so its batch axes cannot be told apart from its own axes.
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex106
+```
+
+**Fix.** Map with `jax.vmap` yourself, which says which axis is mapped, or give the
+argument a fixed number of axes in its annotation.
 
 ## 2xx · Traced values, control flow and keys
 
@@ -771,11 +831,14 @@ except expex.StageError as e:
 
 ```
 EX223 drop() is being mapped with jax.vmap, but its random key is shared by the whole batch: every element would draw the same numbers.
-    - split a key yourself and pass the keys: drop(..., key=keys)
+    - use drop.vectorize(...), which gives each element its own key
+    - or split a key yourself and pass the keys: drop(..., key=keys)
   see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex223
 ```
 
-**Fix.** Split a key yourself and map over the keys too: `jax.vmap(drop)(xs, key=jr.split(key, 4))`.
+**Fix.** Call `drop.vectorize(xs)` (or just `drop(xs)`: extra leading axes are
+mapped over), which gives each element its own key; or split a key yourself and
+map over the keys too: `jax.vmap(drop)(xs, key=jr.split(key, 4))`.
 
 ## 4xx · Sizes and annotations
 

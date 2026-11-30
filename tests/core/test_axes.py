@@ -22,7 +22,7 @@ def test_annotated_parameters_resolve_exactly():
     x = jnp.arange(24.0).reshape(2, 3, 4)
     assert jnp.allclose(pool(x), x.mean(1))
     assert expex.prove(pool).ok
-    assert jax.jit(pool)(x).shape == (2, 4)
+    assert jax.jit(pool)(x).shape == (2, 4) and pool.vectorize(jnp.ones((5, 2, 3, 4))).shape == (5, 2, 4)
 
 
 def test_intermediates_resolve_by_size_and_locals_by_annotation():
@@ -242,7 +242,7 @@ def test_rearrange_is_a_method_of_arrays():
 
     x = jnp.arange(40.0).reshape(5, 8)
     assert jnp.array_equal(swap(x), x.T) and expex.prove(swap).ok
-    assert jax.jit(swap)(x).shape == (8, 5)
+    assert jax.jit(swap)(x).shape == (8, 5) and swap.vectorize(jnp.ones((3, 5, 8))).shape == (3, 8, 5)
     assert jnp.array_equal(split(x, 2), x.reshape(5, 2, 4).transpose(1, 0, 2)) and expex.prove(split).ok
     assert jnp.allclose(gram(x, x[:3]), x[:3] @ x.T) and expex.prove(gram).ok
 

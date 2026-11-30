@@ -10,6 +10,7 @@ import jax
 import jax.numpy as jnp
 import jax.random as jr
 
+import expex
 from expex import (
     Arr, Bool, Dim, Float, Int, Key, ShapeError, StageError, Static, config, f32, fn, i32,
 )  # fmt: skip
@@ -91,8 +92,9 @@ def test_scalar_and_python_scalars():
     scale(jnp.ones(3), 2.0)
     scale(jnp.ones(3), 2)
     scale(jnp.ones(3), jnp.float32(2))
+    assert scale(jnp.ones(3), jnp.ones(2)).shape == (2, 3)  # extra axes on `a`: mapped over
     with pytest.raises(ShapeError, match="expected 0 axes, got 1"):
-        scale(jnp.ones(3), jnp.ones(3))
+        fn(vectorize=False)(scale.raw)(jnp.ones(3), jnp.ones(3))
 
     @fn
     def count(n: i32) -> i32:
@@ -390,8 +392,9 @@ def test_key():
     noise(jnp.zeros(3), jr.PRNGKey(0))
     with pytest.raises(ShapeError, match="expected a PRNG key"):
         noise(jnp.zeros(3), jnp.zeros(3))
+    assert noise(jnp.zeros(3), jr.split(jr.key(0), 4)).shape == (4, 3)  # a batch of keys: mapped
     with pytest.raises(ShapeError, match="expected 0 axes, got 1"):
-        noise(jnp.zeros(3), jr.split(jr.key(0), 4))
+        fn(vectorize=False)(noise.raw)(jnp.zeros(3), jr.split(jr.key(0), 4))
 
     @fn
     def many[N](keys: Key[N]) -> f32[N]:
@@ -411,8 +414,11 @@ def test_methods():
 
     m = M(2.0)
     assert m.call(jnp.ones(3)).shape == (3,)
+    assert m.call.vectorize(jnp.ones((4, 3))).shape == (4, 3)
+    assert m.call(jnp.ones((4, 3))).shape == (4, 3)  # mapped over by itself
     with pytest.raises(ShapeError, match="expected 1 axis, got 2"):
-        m.call(jnp.ones((3, 3)))
+        with expex.config(vectorize=False):
+            m.call(jnp.ones((3, 3)))
 
 
 def test_unannotated_is_ignored():
@@ -538,7 +544,7 @@ def test_batch_annotation():
 
 
 def test_hints():
-    @fn
+    @fn(vectorize=False)
     def f[B, T](x: f32[B, T], y: f32[B, T]) -> f32[B, T]:
         return x + y
 
@@ -556,12 +562,12 @@ def test_hints():
 
 
 def test_info():
-    @fn
+    @fn(vectorize=True)
     def pad[B, T](x: f32[B, T]) -> f32[B, T + 1]:
         return jnp.pad(x, ((0, 0), (0, 1)))
 
     text = pad.info()
-    assert "pad[B, T](x: f32[B, T]) -> f32[B, T + 1]" in text
+    assert "pad[B, T](x: f32[B, T]) -> f32[B, T + 1]" in text and "options: vectorize" in text
     assert "not converted (no control flow to convert)" in text
 
     @fn

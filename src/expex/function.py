@@ -16,12 +16,12 @@ import jax
 import numpy as np
 from jax.core import Tracer
 
-from . import keys
+from . import batching, keys
 from .annotations import messages, sym
 from .annotations.dims import DExpr, DName, Env, _solve, _solve_symbolic, is_symbolic, resolve
 from .annotations.errors import Mismatch, ShapeError, StageError, code_of, coded
 from .annotations.expr import Expr
-from .annotations.spec import OpaqueSpec, SizeSpec, Spec, StaticSpec, _assumptions_of, _class_annotations, _struct_fields, parse, parse_owner, size_param, static_type
+from .annotations.spec import ArraySpec, KeySpec, OpaqueSpec, SizeSpec, Spec, StaticSpec, _assumptions_of, _class_annotations, _struct_fields, parse, parse_owner, size_param, static_type
 from .staging import flow, ops
 from .staging.convert import NotConverted
 from .staging.convert import convert as _convert
@@ -62,6 +62,12 @@ class Config:
         #: loop from 2 to 64 layers (benchmarks/results/compile-cpu-2026-11-23.md, as of
         #: commit 2891a76). 0: never.
         self.unroll_layers: int = int(os.environ.get("EXPEX_UNROLL_LAYERS", "32"))
+        #: Map a call over extra leading axes of its arguments, when that is all that
+        #: keeps them from matching (``@expex.fn(vectorize=False)`` opts one function out).
+        self.vectorize: bool = os.environ.get("EXPEX_VECTORIZE", "1") not in ("0", "false", "")
+        #: Outside ``jax.jit``, run a mapped call (``f.vectorize``, or mapped
+        #: automatically) compiled from its second call with the same shapes on.
+        self.compile_vectorized: bool = os.environ.get("EXPEX_COMPILE_VECTORIZED", "1") not in ("0", "false", "")
         #: Rewrite ``if`` / ``while`` / ``for`` on traced values into ``lax`` control
         #: flow, and sizes used by name in the body, when a function is decorated.
         self.rewrite_control_flow: bool = os.environ.get("EXPEX_REWRITE_CONTROL_FLOW", "1") not in ("0", "false", "")
@@ -207,6 +213,9 @@ class Fn(Generic[P, R]):
         _reject_unused_sizes(raw)
         #: Set by ``@expex.random``: the function gets an implicit PRNG key.
         self.random = False
+        #: ``@expex.fn(vectorize=...)``: whether a call maps over extra leading axes of its
+        #: arguments by itself. None follows ``expex.config.vectorize`` (on by default).
+        self.auto_vectorize: bool | None = None
         #: The function that actually runs: ``raw`` with its control flow converted.
         self._impl: Callable[..., Any] = raw
         #: Why the control flow was not converted ("" if it was).
@@ -382,6 +391,15 @@ class Fn(Generic[P, R]):
             (n, p.spec) for n, p in self.params.items() if p.spec.leafy
         ]
         self._check_ret = self.ret.leafy
+        #: Plain array parameters: (position or None, name, rank, is a key), for the
+        #: unchecked fast path to see extra leading axes (see ``_extra_rank``).
+        kinds = (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        self._ranked = [
+            (i if p.kind in kinds else None, n, p.spec.core_rank, isinstance(p.spec, KeySpec))
+            for i, (n, p) in enumerate(self.params.items())
+            if isinstance(p.spec, (ArraySpec, KeySpec)) and p.spec.core_rank is not None and n != "self"
+            and p.kind not in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
+        ]  # fmt: skip
         self._var_kinds = {
             n: p.kind
             for n, p in self.params.items()
@@ -479,22 +497,44 @@ class Fn(Generic[P, R]):
         key: Any = None,
     ) -> Any:
         __tracebackhide__ = True
-        if self.random:
-            if key is None and "key" in self.params:
-                key = self._own_key(args, kwargs)
-            if not isinstance(key, _BatchTracer) and any(
-                isinstance(x, _BatchTracer) for x in jax.tree.leaves((args, kwargs))
-            ):
-                raise coded("EX223", StageError(
-                    f"{self.name}() is being mapped with jax.vmap, but its random key is "
-                    f"shared by the whole batch: every element would draw the same numbers.\n"
-                    f"    - split a key yourself and pass the keys: {self.name}(..., key=keys)"
-                ))
-            if key is None:
-                key = keys.fresh(f"{self.name}()")
-            with keys.child(key):
-                return self._run_checked(args, kwargs, env, force)
-        return self._run_checked(args, kwargs, env, force)
+        try:
+            if self.random:
+                if key is None and "key" in self.params:
+                    key = self._own_key(args, kwargs)
+                if not isinstance(key, _BatchTracer) and any(
+                    isinstance(x, _BatchTracer) for x in jax.tree.leaves((args, kwargs))
+                ):
+                    raise coded("EX223", StageError(
+                        f"{self.name}() is being mapped with jax.vmap, but its random key is "
+                        f"shared by the whole batch: every element would draw the same numbers.\n"
+                        f"    - use {self.name}.vectorize(...), which gives each element its own key\n"
+                        f"    - or split a key yourself and pass the keys: {self.name}(..., key=keys)"
+                    ))
+                if key is None:
+                    key = keys.fresh(f"{self.name}()")
+                with keys.child(key):
+                    return self._run_checked(args, kwargs, env, force)
+            return self._run_checked(args, kwargs, env, force)
+        except batching.Rebatch:
+            # the arguments have extra leading axes: map over them (a key is split per element)
+            if key is not None and "key" not in self.params:
+                kwargs = {**kwargs, "key": key}
+            return batching.vectorize(self, args, kwargs, auto=True)
+
+    def _auto(self) -> bool:
+        """Whether calls map over extra leading axes by themselves."""
+        if self.auto_vectorize is not None:
+            return self.auto_vectorize
+        return config.vectorize
+
+    def _extra_rank(self, args: tuple[Any, ...], kwargs: dict[str, Any]) -> bool:
+        """Unchecked calls: whether a plain array parameter has more axes than declared."""
+        for i, name, rank, is_key in self._ranked:
+            v = args[i] if i is not None and i < len(args) else kwargs.get(name)
+            shape = KeySpec.batch_shape(v) if is_key else getattr(v, "shape", None)
+            if shape is not None and len(shape) > rank:
+                return True
+        return False
 
     def _unknown_in(
         self, where: str, text: Any, glb: dict[str, Any], scope: dict[str, Any], params: Any
@@ -554,6 +594,8 @@ class Fn(Generic[P, R]):
     ) -> Any:
         __tracebackhide__ = True
         if not force and not config.checked and not self._needs_sizes:
+            if self._ranked and self._auto() and self._extra_rank(args, kwargs):
+                raise batching.Rebatch
             out = self._body(args, kwargs)
             return flow.unstack(out) if self.converted else out
         if self._lazy:
@@ -602,7 +644,10 @@ class Fn(Generic[P, R]):
             if env.deferred:
                 resolve(env)
         except Mismatch as m:
+            if self._auto() and batching.extra_axes(self, m):
+                raise batching.Rebatch from None
             err = messages.error(self, m, "argument", env)
+            setattr(err, "_expex_arguments", (self, m.path))  # for a mapped call to say it was mapped
             raise err from None
         if self.where:
             self._solve_where(env)
@@ -749,6 +794,14 @@ class Fn(Generic[P, R]):
             setattr(e, "_expex_local", self)
             raise e from None
 
+
+    # ------------------------------------------------------------------ vectorize
+
+    def vectorize(self, *args: P.args, **kwargs: P.kwargs) -> R:
+        """Call the function with extra leading batch axes on any array argument."""
+        __tracebackhide__ = True
+        return _settled(batching.vectorize(self, args, kwargs))
+
     def _walk(self, arguments: Any, visit: Callable[[Spec, Any, str], Any]) -> dict[str, Any]:
         out: dict[str, Any] = {}
         for name, v in arguments.items():
@@ -815,8 +868,11 @@ class Fn(Generic[P, R]):
     def info(self) -> str:
         """Everything expex knows about this function, as text."""
         lines = [self.signature, f"  defined at {self.location}"]
-        if self.random:
-            lines.append("  options: random")
+        opts = [k for k, v in (("vectorize", self.auto_vectorize), ("random", self.random)) if v]
+        if self.auto_vectorize is False:
+            opts.append("vectorize=False")
+        if opts:
+            lines.append("  options: " + ", ".join(opts))
         for k, e in self.defs.items():
             lines.append(f"  {k} = {e}")
         for w in self.where:
@@ -853,6 +909,10 @@ class BoundFn(Generic[P, R]):
     def __call__(self, *args: P.args, **kwargs: P.kwargs) -> R:
         __tracebackhide__ = True
         return self.fn(self.obj, *args, **kwargs)
+
+    def vectorize(self, *args: P.args, **kwargs: P.kwargs) -> R:
+        __tracebackhide__ = True
+        return self.fn.vectorize(self.obj, *args, **kwargs)
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.fn, name)

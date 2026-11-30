@@ -14,6 +14,7 @@ def dropout[D](x: f32[D], rate: float = 0.5) -> f32[D]:
 expex.seed(0)
 dropout(jnp.ones(6))                        # different on every call
 dropout(jnp.ones(6), key=jr.key(1))         # or choose the key
+dropout(jnp.ones((4, 6)))                   # mapped over the rows: each gets its own key
 ```
 
 Every `expex.key()` is a new key. Nested calls, branches and loop iterations

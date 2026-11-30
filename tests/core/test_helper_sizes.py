@@ -21,6 +21,7 @@ def test_a_nested_function_sees_the_sizes():
     xs = jnp.arange(12.0).reshape(3, 4)
     assert jnp.allclose(best(xs), xs.mean(1))
     assert jnp.allclose(jax.jit(best)(xs), xs.mean(1))
+    assert best.vectorize(jnp.ones((2, 3, 4))).shape == (2, 3)
     assert expex.prove(best).ok
 
 

@@ -192,6 +192,17 @@ def test_non_scalar_ternary_and_while():
         halve(jnp.full(3, 4.0))
 
 
+def test_ternary_per_element_with_vectorize():
+    @fn  # mapped over the array's axis by itself
+    def relu(x: f32) -> f32:
+        return x if x > 0 else 0.0 * x
+
+    x = jnp.array([-1.0, 2.0])
+    assert jnp.array_equal(relu(x), jnp.array([0.0, 2.0]))
+    assert jnp.array_equal(jax.grad(lambda v: relu(v).sum())(x), jnp.array([0.0, 1.0]))
+    assert relu(jnp.ones((1,))).shape == (1,)  # a size-1 condition is still fine
+
+
 def test_append_in_one_branch_of_a_traced_if_is_refused():
     @fn
     def f(x: f32):

@@ -300,6 +300,103 @@ On Python values every statement runs exactly as written. On traced values:
 
 `f.flow` says how each statement ran; `@expex.fn(rewrite_control_flow=False)` opts out.
 
+## Vectorising
+
+A function's annotations say which axes are its own, so a call whose
+arguments have extra leading axes is mapped over them, with no `vmap` and no
+`in_axes`:
+
+```python
+@expex.fn
+def score[T, D](x: f32[T, D], w: f32[D]) -> f32[T]:
+    return jnp.tanh(x @ w)
+
+score(jnp.ones((32, 5, 3)), jnp.ones(3)).shape                # (32, 5)
+score(jnp.ones((8, 1, 5, 3)), jnp.ones((7, 3))).shape         # (8, 7, 5)
+```
+
+Batch axes broadcast like NumPy, and an argument without them is passed whole
+to every element. So a function written for one element takes batches, and a
+per-token layer takes a sequence (`self.norm(h)` with `norm: f32[D] -> f32[D]`
+and `h: f32[T, D]` is `f32[T, D]`):
+
+```python
+@expex.fn
+def safe_log(x: f32) -> f32:
+    if x > 0:
+        return jnp.log(x)
+    return -jnp.inf
+
+safe_log(jnp.array([[1.0, -1.0], [jnp.e, 0.0]]))     # [[0, -inf], [1, -inf]]
+```
+
+In plain JAX, the same function takes two `jnp.where`s, the inner one to keep
+the branch not taken from making the gradient NaN. Called on an array, the
+`if` above runs as one select per element:
+
+```python
+@jax.jit
+def safe_log_jax(x):
+    ok = x > 0
+    safe = jnp.where(ok, x, 1.0)
+    return jnp.where(ok, jnp.log(safe), -jnp.inf)
+```
+
+A call is mapped only when extra leading axes are all that keep its arguments
+from matching, so a call with the declared shapes runs exactly as before. If
+each element still does not match, the error says what was mapped:
+
+```python
+@expex.fn
+def normalize[D](x: f32[D], scale: f32[D]) -> f32[D]:
+    return (x - x.mean()) / (x.std() + 1e-5) * scale
+
+normalize(jnp.ones((32, 8)), jnp.ones(8)).shape     # (32, 8)
+```
+
+```
+>>> normalize(jnp.ones((32, 8)), jnp.ones(4))
+ShapeError: normalize(): argument `scale` does not match its annotation, even with the extra leading axes mapped over.
+
+    declared  scale: f32[D]
+    received         f32[4]
+
+    D is 8 (from `x: f32[8]`), but axis 0 of `scale` is 4.
+
+    Extra leading axes are mapped over automatically: `x: f32[32, 8]` is a batch [32] of f32[D].
+```
+
+- Only an argument whose annotation has a fixed number of axes is mapped over;
+  one annotated with a variadic (`f32[*B, D]`) is passed whole. Extra axes
+  that do not broadcast against each other are an error that lists them.
+- `f.vectorize(...)` maps explicitly.
+- Each element of a random function gets its own key, and so does each
+  element when a single `key: Key` argument is passed.
+- It works the same under `jax.jit`, `jax.grad` and `jax.vmap`, and the
+  prover proves such calls for all sizes. Compile time does not depend on the
+  batch size: one element is traced.
+- `@expex.fn(vectorize=False)` turns it off for one function (extra axes are
+  then a `ShapeError`, whose hint names `f.vectorize`), and
+  `expex.config(vectorize=False)` (or `EXPEX_VECTORIZE=0`) for all of them.
+  `@expex.fn(vectorize=True)` keeps it on for one
+  function regardless.
+
+Outside `jax.jit`, a mapped call would be traced again and run operation by
+operation on every call. So from the second call with the same shapes, dtypes
+and static arguments, it runs compiled instead: one `jax.jit` of the mapped
+call per function. A game step that took a second per call eagerly takes a
+millisecond from the third call on. This changes what you see in Python:
+
+- Python side effects in the body (`print`, appending to a list, a counter)
+  happen while the body is traced: on the first call, on the second (traced
+  for `jax.jit`), and not on later calls with the same shapes. `print` on an
+  array inside a converted body prints from the compiled code, every call.
+- Inside any JAX transformation nothing is compiled this way.
+- A body that works only outside `jax.jit` (one that reads an array's value
+  with `float(x)`, say) runs uncompiled, and is not compiled again.
+- `expex.config(compile_vectorized=False)` (or `EXPEX_COMPILE_VECTORIZED=0`)
+  turns it off.
+
 ## Annotation syntax
 
 Every kind of annotation, in one signature:
