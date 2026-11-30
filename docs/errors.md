@@ -35,6 +35,9 @@ from expex import f32, i32, Static
 |---|---|
 | [EX201](#ex201) | A traced value where Python needs a concrete one |
 | [EX202](#ex202) | A static parameter or a size is traced |
+| [EX221](#ex221) | A key is needed while tracing, with no key in scope |
+| [EX222](#ex222) | The key in scope was set outside jit/vmap/grad |
+| [EX223](#ex223) | A random function under `jax.vmap` shares one key |
 
 **4xx · Sizes and annotations**
 
@@ -50,6 +53,7 @@ from expex import f32, i32, Static
 
 | Code | Error |
 |---|---|
+| [EX802](#ex802) | `@expex.random` above `@jax.jit` |
 | [EX803](#ex803) | `expex.config` has no such setting |
 
 ## 1xx · Checked calls
@@ -195,6 +199,94 @@ EX202 tile(): `times` sets a size, so it must be known when the function is trac
 
 **Fix.** Mark the parameter static: `jax.jit(tile, static_argnames="times")`.
 
+<a id="ex221"></a>
+
+### EX221 · A key is needed while tracing, with no key in scope
+
+Code that draws random numbers with `expex.key()` is traced (by `jax.jit`,
+`jax.vmap`, `jax.grad`, `lax.scan`) with no key in scope. The global key lives
+in Python: inside a compiled function it would be a constant, and every call
+would draw the same numbers.
+
+```python
+@jax.jit
+def noisy(x):
+    return x + jr.normal(expex.key(), x.shape)
+
+try:
+    noisy(jnp.ones(3))
+except expex.StageError as e:
+    print(e.code, e)
+```
+
+```
+EX221 expex.key() needs a key, but it is being traced (jit/vmap/grad/scan) with no key in scope.
+    The global key lives in Python, so inside a compiled function it would be frozen into a constant and every call would draw the same numbers.
+    - pass the key to a @expex.random function:   f(x, key=key)
+    - or open a key scope inside the jitted function:   with expex.rng(key): ...
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex221
+```
+
+**Fix.** Make the function `@expex.fn(random=True)` (or `@expex.random`) and call it with
+`key=`, or open a scope inside the traced function: `with expex.rng(key): ...`.
+`@expex.fn(jit=True, random=True)` handles the key itself.
+
+<a id="ex222"></a>
+
+### EX222 · The key in scope was set outside jit/vmap/grad
+
+A key scope (`with expex.rng(key):`) is open outside a `jax.jit` / `jax.vmap` /
+`jax.grad`, and code inside the transformation draws from it: the key would be
+a constant of the compiled function.
+
+```python
+@jax.jit
+def noisy(x):
+    return x + jr.normal(expex.key(), x.shape)
+
+try:
+    with expex.rng(jr.key(0)):
+        noisy(jnp.ones(3))
+except expex.StageError as e:
+    print(e.code, e)
+```
+
+```
+EX222 expex.key() needs a key, but the key in scope was set outside this jit/vmap/grad, so inside it would be a constant: a compiled function would draw the same numbers on every call.
+    - pass the key to a @expex.random function:   f(x, key=key)
+    - or open the scope inside the transformed function:   with expex.rng(key): ...
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex222
+```
+
+**Fix.** Pass the key into the transformed function (`f(x, key=key)` for an
+`@expex.random` function), or open the scope inside it.
+
+<a id="ex223"></a>
+
+### EX223 · A random function under `jax.vmap` shares one key
+
+A random `@expex.fn` is mapped with `jax.vmap` but its key is not: every element
+of the batch would draw the same numbers.
+
+```python
+@expex.fn(random=True)
+def drop[N](x: f32[N]) -> f32[N]:
+    return x * jr.bernoulli(expex.key(), 0.5, x.shape)
+
+try:
+    jax.vmap(drop)(jnp.ones((4, 3)))
+except expex.StageError as e:
+    print(e.code, e)
+```
+
+```
+EX223 drop() is being mapped with jax.vmap, but its random key is shared by the whole batch: every element would draw the same numbers.
+    - split a key yourself and pass the keys: drop(..., key=keys)
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex223
+```
+
+**Fix.** Split a key yourself and map over the keys too: `jax.vmap(drop)(xs, key=jr.split(key, 4))`.
+
 ## 4xx · Sizes and annotations
 
 <a id="ex401"></a>
@@ -331,6 +423,31 @@ EX412 total: the size M is declared (a type parameter) but never used, neither i
 **Fix.** Remove it, or use it in an annotation or in the body.
 
 ## 8xx · Decorators and settings
+
+<a id="ex802"></a>
+
+### EX802 · `@expex.random` above `@jax.jit`
+
+`@expex.random` is applied on top of `@jax.jit` (or
+`@jax.checkpoint`): inside it, the key would be compiled in once.
+
+```python
+try:
+    @expex.random
+    @jax.jit
+    @expex.fn
+    def noise[N](x: f32[N]) -> f32[N]:
+        return x + jr.normal(expex.key(), x.shape)
+except TypeError as e:
+    print(e.code, e)
+```
+
+```
+EX802 @expex.random must go under @jax.jit / @jax.checkpoint (inside it would be compiled once and repeat): put it directly on the @expex.fn function.
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex802
+```
+
+**Fix.** Put it directly on the `@expex.fn` function, under `@jax.jit`.
 
 <a id="ex803"></a>
 

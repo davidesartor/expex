@@ -1,0 +1,20 @@
+# Keys
+
+[Contents](README.md)
+
+## Random keys
+
+```python
+@expex.random
+@expex.fn
+def dropout[D](x: f32[D], rate: float = 0.5) -> f32[D]:
+    keep = jr.bernoulli(expex.key(), 1 - rate, x.shape)
+    return jnp.where(keep, x / (1 - rate), 0.0)
+
+expex.seed(0)
+dropout(jnp.ones(6))                        # different on every call
+dropout(jnp.ones(6), key=jr.key(1))         # or choose the key
+```
+
+Every `expex.key()` is a new key, and nested calls derive their own. Under `jax.jit`, pass the key: the global key is Python state and
+would be frozen into the compiled function.

@@ -28,17 +28,20 @@ from .annotations.types import (
     u32,
     u64,
 )  # fmt: skip
-from .decorators import fn
+from .decorators import fn, random
 from .function import Fn, config
+from .keys import key, rng, seed
 from . import tools  # isort: skip
 
 __all__ = [
     # decorate
-    "fn",
+    "fn", "random",
     # annotate
     "f16", "f32", "f64", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "c64", "c128",
     "Arr", "Bool", "Int", "UInt", "Float", "Complex", "Inexact", "Num",
     "Key", "Static", "Batch", "Dim",
+    # inside functions
+    "key", "rng", "seed",
     # tools
     "tools", "config",
     # types and errors

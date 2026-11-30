@@ -14,10 +14,20 @@ import jax
 import numpy as np
 from jax.core import Tracer
 
+from . import keys
 from .annotations import messages, sym
 from .annotations.dims import DExpr, DName, Env, resolve
 from .annotations.errors import Mismatch, StageError, code_of, coded
 from .annotations.spec import OpaqueSpec, SizeSpec, Spec, StaticSpec, _class_annotations, _struct_fields, parse, parse_owner, size_param, static_type
+
+
+_BatchTracer: Any = ()
+try:  # private, but there is no public way to ask "is this value being vmapped?"
+    from jax._src.interpreters import batching as _batching
+
+    _BatchTracer = _batching.BatchTracer
+except Exception:  # pragma: no cover
+    pass
 
 
 P = ParamSpec("P")
@@ -160,6 +170,8 @@ class Fn(Generic[P, R]):
         functools.update_wrapper(self, raw)
         self.raw = raw
         _reject_unused_sizes(raw)
+        #: Set by ``@expex.random``: the function gets an implicit PRNG key.
+        self.random = False
         self.name: str = getattr(raw, "__qualname__", getattr(raw, "__name__", repr(raw)))
         self._sig = sym.signature(raw)
         # what inspect.signature (and so jax.jit) sees: evaluating the raw
@@ -308,7 +320,41 @@ class Fn(Generic[P, R]):
 
     def __call__(self, *args: P.args, **kwargs: P.kwargs) -> R:
         __tracebackhide__ = True
-        return self._checked(args, kwargs)
+        return self._direct(args, kwargs)
+
+    def _direct(self, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
+        __tracebackhide__ = True
+        key = None
+        if self.random and "key" in kwargs and "key" not in self.params:
+            kwargs = dict(kwargs)
+            key = kwargs.pop("key")
+        return self._run(args, kwargs, key=key)
+
+    def _run(
+        self,
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+        env: Env | None = None,
+        force: bool = False,
+        key: Any = None,
+    ) -> Any:
+        __tracebackhide__ = True
+        if self.random:
+            if key is None and "key" in self.params:
+                key = self._own_key(args, kwargs)
+            if not isinstance(key, _BatchTracer) and any(
+                isinstance(x, _BatchTracer) for x in jax.tree.leaves((args, kwargs))
+            ):
+                raise coded("EX223", StageError(
+                    f"{self.name}() is being mapped with jax.vmap, but its random key is "
+                    f"shared by the whole batch: every element would draw the same numbers.\n"
+                    f"    - split a key yourself and pass the keys: {self.name}(..., key=keys)"
+                ))
+            if key is None:
+                key = keys.fresh(f"{self.name}()")
+            with keys.child(key):
+                return self._run_checked(args, kwargs, env, force)
+        return self._run_checked(args, kwargs, env, force)
 
     def _unknown_in(
         self, where: str, text: Any, glb: dict[str, Any], scope: dict[str, Any], params: Any
@@ -345,13 +391,34 @@ class Fn(Generic[P, R]):
                 f"parameters (def f[T, D](...)), int parameters, or fields of self."
             ))
 
-    def _checked(self, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
+    def _own_key(self, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
+        """For a random function with its own ``key`` parameter: derive the implicit keys from it."""
+        try:
+            k = self._sig.bind(*args, **kwargs).arguments.get("key")
+        except TypeError:
+            return None
+        if k is None:
+            return None
+        if getattr(getattr(k, "dtype", None), "name", "").startswith("key<"):
+            return jax.random.fold_in(k, 0x7478)
+        return jax.random.fold_in(jax.random.wrap_key_data(k), 0x7478)
+
+    def _run_checked(
+        self, args: tuple[Any, ...], kwargs: dict[str, Any], env: Env | None, force: bool
+    ) -> Any:
         __tracebackhide__ = True
-        if not config.checked:
+        return self._checked(args, kwargs, env, force)
+
+    def _checked(
+        self, args: tuple[Any, ...], kwargs: dict[str, Any], env: Env | None, force: bool
+    ) -> Any:
+        __tracebackhide__ = True
+        if not force and not config.checked:
             return self.raw(*args, **kwargs)
         if self._lazy:
             self._resolve_owner()
-        env = Env()
+        if env is None:
+            env = Env()
         try:
             bound = self._sig.bind(*args, **kwargs).arguments
         except TypeError:
@@ -471,6 +538,8 @@ class Fn(Generic[P, R]):
     def info(self) -> str:
         """Everything expex knows about this function, as text."""
         lines = [self.signature, f"  defined at {self.location}"]
+        if self.random:
+            lines.append("  options: random")
         return "\n".join(lines)
 
     def __repr__(self) -> str:

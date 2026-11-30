@@ -13,6 +13,9 @@ CODES = {
     "EX102": "The return value does not match its annotation",
     "EX201": "A traced value where Python needs a concrete one",
     "EX202": "A static parameter or a size is traced",
+    "EX221": "A key is needed while tracing, with no key in scope",
+    "EX222": "The key in scope was set outside jit/vmap/grad",
+    "EX223": "A random function under `jax.vmap` shares one key",
     "EX302": "A field is missing",
     "EX401": "A malformed annotation",
     "EX402": "An annotation uses an undefined name",
@@ -20,6 +23,7 @@ CODES = {
     "EX404": "A fixed size is declared wrongly",
     "EX410": "An annotation used as a value",
     "EX412": "A declared size is never used",
+    "EX802": "`@expex.random` above `@jax.jit`",
     "EX803": "`expex.config` has no such setting",
 }
 
