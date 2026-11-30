@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+dist/
+*.egg-info/
+.venv
+benchmarks/.originals/
+build/
+site/
+.ipynb_checkpoints/
+node_modules/
+logs/
