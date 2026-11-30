@@ -1,5 +1,7 @@
 # Functions
 
+[Contents](README.md)
+
 The pages build on each other: these imports, and what earlier pages define.
 
 ```python
@@ -108,3 +110,7 @@ def example[*Batch, H, W, Rows = 6, Cols = 7](   # Rows, Cols: sizes fixed at 6 
 | Containers | `tuple[...]`, `list[X]`, `dict[str, X]`, `X \| None`, NamedTuples and dataclasses, generic ones too |
 | Stacked | `Batch[Transition, T, N]`: a `Transition` whose arrays all have leading axes `T, N` |
 | Plain values | `int`, `float`, `bool`, `str`, `Literal`, enums, callables, config classes |
+
+---
+
+[Contents](README.md)
