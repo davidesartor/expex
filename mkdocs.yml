@@ -25,6 +25,7 @@ nav:
   - Functions: functions.md
   - Keys: compiling.md
   - Errors: errors.md
+  - Changelog: changelog.md
 
 theme:
   name: material

@@ -3,6 +3,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.14+](https://img.shields.io/badge/python-3.14%2B-blue.svg)](https://www.python.org/downloads/)
 · Docs: [docs/](docs/README.md) (site: https://davidesartor.github.io/expex/, pending its first deploy)
+· [Changelog](CHANGELOG.md)
 
 **Explicit generic constants in your type annotations, to supercharge JAX.**
 
@@ -78,4 +79,5 @@ attend(): argument `k` does not match its annotation.
 ## More
 
 [The guide](docs/README.md), one page per topic with every feature and its examples ·
-[errors](docs/errors.md) by code
+[errors](docs/errors.md) by code ·
+[changelog](CHANGELOG.md)
