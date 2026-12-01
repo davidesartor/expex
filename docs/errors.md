@@ -111,6 +111,7 @@ from expex import f32, i32, Static
 | [EX704](#ex704) | The function raised while traced on abstract inputs |
 | [EX705](#ex705) | A tool was given something it cannot inspect |
 | [EX706](#ex706) | An unknown size or parameter given to a tool |
+| [EX708](#ex708) | A diagram cannot be saved or explained |
 
 **8xx · Decorators and settings**
 
@@ -1739,6 +1740,32 @@ EX706 mix: unknown size or parameter `N`
 ```
 
 **Fix.** Use the names of the function's sizes and parameters (here `D`).
+
+<a id="ex708"></a>
+
+### EX708 · A diagram cannot be saved or explained
+
+A diagram is saved in a format or theme it does not support, or drawn to PNG
+with no browser or matplotlib, or `diagram.explain` is given an error that has
+no diagram.
+
+```python
+@expex.fn
+def affine[D](x: f32[D], w: f32[D, D]) -> f32[D]:
+    return w @ x
+
+try:
+    expex.tools.diagram(affine).save("affine.pdf")
+except ValueError as e:
+    print(e.code, e)
+```
+
+```
+EX708 cannot save a diagram as '.pdf': use .svg, .png or .html
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex708
+```
+
+**Fix.** Save as `.svg`, `.png` or `.html`, with `theme="light"` or `"dark"`.
 
 ## 8xx · Decorators and settings
 

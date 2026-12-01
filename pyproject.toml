@@ -26,6 +26,8 @@ classifiers = [
 dependencies = ["jax>=0.12", "numpy>=2.0"]
 
 [project.optional-dependencies]
+# PNG export of diagrams without a browser (with Playwright or Chromium installed, it uses those)
+png = ["matplotlib>=3.8"]
 # the notebooks in examples/notebooks/ (build.py --execute also needs Playwright for the images)
 notebooks = ["jupyter", "nbformat", "nbclient", "ipykernel", "optax>=0.2.9", "matplotlib>=3.8"]
 test = ["pytest>=8", "pytest-xdist>=3"]

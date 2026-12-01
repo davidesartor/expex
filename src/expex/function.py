@@ -39,7 +39,7 @@ except Exception:  # pragma: no cover
     pass
 
 
-#: Set by ``expex.tools.summary`` while it traces: ``hook(fn, args, kwargs, run)`` wraps every
+#: Set by ``expex.tools.diagram`` while it traces: ``hook(fn, args, kwargs, run)`` wraps every
 #: checked call (``run(args, kwargs)`` runs it), to put it in a ``jax.named_scope``.
 CALL_HOOK: contextvars.ContextVar[Callable[..., Any] | None] = contextvars.ContextVar(
     "expex_call_hook", default=None
@@ -761,6 +761,10 @@ class Fn(Generic[P, R]):
             flow._STAGE.depth = depth
             if config.notes and not getattr(e, "_expex_local", None) is self:
                 messages.annotate(self, e, bound, env)
+            if isinstance(e, ShapeError) and not ops.CALLS.stack and CALL_HOOK.get() is None:
+                from ._diagram import attach  # the outermost call: e.diagram, built only if used
+
+                attach(self, e, args, kwargs)
             raise
         flow._STAGE.depth = depth
         if self.converted:

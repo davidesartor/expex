@@ -26,6 +26,8 @@ CHECKED = {
 # Raises that never reach a user: Python protocols (``__getattr__``, ``__getitem__``),
 # and internal signals caught where they are raised. (file, exception) -> why.
 INTERNAL = {
+    ("_diagram.py", "AttributeError"): "a lazy attribute's __getattr__",
+    ("_diagram.py", "RuntimeError"): "the profiler failed: caught, timing falls back to an estimate",
     ("annotations/sym.py", "AttributeError"): "a namespace's __getattr__",
     ("annotations/sym.py", "KeyError"): "a namespace lookup, caught",
     ("staging/loops.py", "IndexError"): "rows.__getitem__ ends iteration (Python's protocol)",

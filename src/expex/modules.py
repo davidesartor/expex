@@ -831,7 +831,7 @@ def _defaults(spec: Any) -> dict[str, list[Any]]:
 
 
 def call_config(target: Any, config: Any, sizes: dict[str, Any], who: str) -> tuple[Any, dict[str, Any]]:
-    """For ``expex.tools.cost(f, cfg, T=128)`` and ``expex.tools.summary(m, cfg)``: the target and keywords to use."""
+    """For ``expex.tools.cost(f, cfg, T=128)`` and ``expex.tools.diagram(f, cfg)``: the target and keywords to use."""
     if config is None:
         return target, sizes
     entries = _entries(config, who)

@@ -274,3 +274,6 @@ def test_tools_list_it_as_fixed():
         return x @ w
 
     assert "(sizes: B, R (= 6), C (= 7), H (= 5))" in str(expex.tools.cost(g))
+    d = expex.tools.diagram(g)
+    assert d.text.splitlines()[0].endswith(".g   sizes B · R (= 6) · C (= 7) · H (= 5)")
+    assert "R (= 6)" in d.svg

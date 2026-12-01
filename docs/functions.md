@@ -154,8 +154,8 @@ ShapeError: drop(): argument `board` does not match its annotation.
     axis 1 should be Rows, which is fixed at 6, but is 5.
 ```
 
-The prover treats `Rows` as the constant 6, and `expex.tools.cost` lists it as
-`Rows (= 6)`. Type checkers do not know the decorator's names, so
+The prover treats `Rows` as the constant 6, and `expex.tools.cost` and the diagrams
+list it as `Rows (= 6)`. Type checkers do not know the decorator's names, so
 they flag `Rows` as undefined; a type parameter with a default fixes a size
 too, in a form they accept (`def drop[B, Rows = Literal[6]]`). A class's fixed sizes (`class Board[Rows = 6, Cols = 7]`)
 are fixed in its fields and its methods; building one from a key takes only its

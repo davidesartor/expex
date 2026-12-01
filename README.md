@@ -129,12 +129,18 @@ Stack.__call__   (sizes: D, L)
   note: L = len(self.blocks)
 ```
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/transformer_dark.png">
+  <img src="docs/images/transformer.png" alt="The transformer of examples/transformer.py drawn from its code, left to right: tokens, index, then a Block × L container holding LayerNorm, Attention, a residual add, LayerNorm, MLP and a second residual add, then the final LayerNorm and matmul">
+</picture>
+
 | You write | You get | Guide |
 |---|---|---|
 | `f32[T + 1]`, `f32[heads, D // heads]`, `def f[R = 6]`, `x.sum(T)` | derived and fixed sizes, axes by name; helpers defined inside a call see its sizes | [Functions](docs/functions.md#sizes-and-axes-by-name) |
 | plain `if`, `while`, `for` | on traced values, become `lax.cond`, `lax.while_loop`, `lax.scan` | [Functions](docs/functions.md#plain-python-on-traced-values) |
 | `expex.prove(f)`, `pytest --expex pkg` | shapes proved for every size, also in CI | [Functions](docs/functions.md#proofs-without-data) |
 | `expex.tools.cost(f)` | FLOPs and parameters as formulas in the sizes | [Cost](docs/cost-and-diagrams.md) |
+| `expex.tools.diagram(f)`, `.timed(model, x)`, `e.diagram` | the diagram above, drawn from the code (SVG, PNG, interactive HTML); timed; a `ShapeError`'s failing call in red | [Diagrams](docs/cost-and-diagrams.md#diagrams) |
 | `expex.tools.summary(model)` | one row per module with parameters and FLOPs | [Modules](docs/modules.md#model-summary) |
 | `model.blocks[5].w = v` in an `@fn` | a copy with one part changed, checked against its annotation | [Modules](docs/modules.md#changing-part-of-a-model) |
 | `expex.save`, `expex.load`, `expex.tools.diff(a, b)` | checkpoints checked on load; models compared field by field | [Modules](docs/modules.md#saving-and-loading) |

@@ -193,13 +193,15 @@ def test_cost_applies_a_field_the_class_default_does_not_have():
     assert eight.flops == expex.tools.cost(m.__call__, T=8).flops != four.flops
 
 
-def test_summary_takes_a_config():
+def test_summary_and_diagram_take_a_config():
     cfg = TrainConfig()
     want = expex.tools.summary(Model, D=16, F=32, blocks=3, heads=2, T=8)
     got = expex.tools.summary(Model, cfg, T=8)
     assert str(got) == str(want)
     m = Model(jr.key(0), cfg)
     assert str(expex.tools.summary(m, m.sizes, T=8)) == str(expex.tools.summary(m, T=8))
+    d = expex.tools.diagram(Model.__call__, cfg)
+    assert "Block" in d.text
 
 
 def test_a_tool_given_something_else():

@@ -4,6 +4,10 @@ And eager mapped calls (``f.vectorize``, or mapped by themselves) run compiled
 from the second call with the same shapes on.
 """
 
+import importlib.util
+import pathlib
+import sys
+
 import jax
 import jax.numpy as jnp
 import jax.random as jr
@@ -13,6 +17,8 @@ import expex
 from expex import Key, ShapeError, f32, fn
 from expex import batching
 from expex import function as _fn
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 
 @expex.module
@@ -198,6 +204,43 @@ def test_random_elements_and_calls_get_their_own_keys():
 
     out = draw(jnp.zeros((4, 2)), jr.key(0))  # a single key: split per element, as .vectorize does
     assert len({float(v) for v in out[:, 0]}) == 4
+
+
+# ------------------------------------------------------------------ tools
+
+
+def _load(name, src, tmp_path):
+    path = tmp_path / f"{name}.py"
+    path.write_text(src)
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_diagram_labels_mapped_calls_per_element(tmp_path):
+    sites = {  # the per-token calls, mapped by themselves or with .vectorize
+        "self.mlp(self.norm2(x))": "self.mlp.vectorize(self.norm2.vectorize(x))",
+        "self.attn(self.norm1(x))": "self.attn(self.norm1.vectorize(x))",
+        "self.norm(x) @ self.unembed": "self.norm.vectorize(x) @ self.unembed",
+    }
+    plain = (ROOT / "examples" / "transformer.py").read_text()
+    for short, explicit in sites.items():
+        plain = plain.replace(explicit, short)
+    src = plain
+    for short, explicit in sites.items():
+        assert plain.count(short) == 1
+        src = src.replace(short, explicit)
+    a = _load("autobatch_transformer_a", src, tmp_path)
+    b = _load("autobatch_transformer_b", plain, tmp_path)
+    for depth in (1, 2):
+        da, db = expex.tools.diagram(a.Transformer.__call__, depth=depth), expex.tools.diagram(b.Transformer.__call__, depth=depth)
+        assert [n[2] for n in da.nodes] == [n[2] for n in db.nodes]
+        assert da.edges == db.edges
+    calls = [n[2].split("\n")[0] for n in expex.tools.diagram(b.Transformer.__call__, depth=2).nodes if n[1] == "call"]
+    assert calls == ["LayerNorm.__call__ · vectorized", "Attention.__call__", "LayerNorm.__call__ · vectorized", "MLP.__call__ · vectorized"]
+    assert _fn.CALL_HOOK.get() is None
 
 
 # ------------------------------------------------------- compiled eager calls
