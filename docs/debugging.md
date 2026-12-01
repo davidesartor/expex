@@ -68,6 +68,7 @@ attention[B, T, D](q: f32[B, T, D], k: f32[B, T, D]) -> f32[B, T, T]   [symbolic
 | `f.info()` | everything expex knows about a function |
 | `expex.tools.show(tree)` | a pytree as shapes: `Params(w=f32[3, 3], b=f32[3])` |
 
+
 ### Activations and gradients, call by call
 
 `expex.debug.watch` runs one forward and backward pass of a loss and reports

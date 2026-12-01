@@ -2,6 +2,7 @@
 
 [← Functions](functions.md) · [Contents](README.md) · [Keys, compiling and sharding →](compiling.md)
 
+
 ```python
 from typing import Callable
 
@@ -104,6 +105,7 @@ as a default, so a field without one after it is flagged too. Silence those
 lines with `# type: ignore[call-arg]` / `# pyright: ignore`, or build with
 `expex.build(Stack, key, D=64)`. Shapes are not checked statically: every
 array annotation is `jax.Array` to them.
+
 
 ## Changing part of a model
 
@@ -344,6 +346,7 @@ ShapeError: expex.load(Mamba, 'mamba.npz'):
   the same structure (`jax.eval_shape` of one will do). `mesh=` and `names=`
   load each array straight onto its devices
   ([Sharding](compiling.md#training-on-a-mesh)).
+
 
 ## Comparing models and checkpoints
 

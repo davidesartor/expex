@@ -159,6 +159,7 @@ frame below stays empty ([the file](assets/transformer.html)).
 
 <iframe class="diagram" src="assets/transformer.html" title="The transformer's interactive diagram" loading="lazy"></iframe>
 
+
 ### Where the time goes, and where shapes fail
 
 `expex.tools.diagram.timed` draws the same diagram from a run on real arguments. It

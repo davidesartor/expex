@@ -14,6 +14,8 @@ concurrency:
 
 env:
   PYTHON_VERSION: "3.14"
+  # tests/docs/test_notebooks.py runs in its own job below
+  EXPEX_SKIP_NOTEBOOKS: "1"
 
 jobs:
   test:
@@ -66,3 +68,19 @@ jobs:
         run: pytest -q -p no:cacheprovider tests/fuzz/test_fuzz_smoke.py
       - name: notebooks match their .py sources
         run: python examples/notebooks/build.py --check
+
+  notebooks:
+    name: notebooks run as scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      EXPEX_SKIP_NOTEBOOKS: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e ".[test]" optax matplotlib
+      - run: pytest -q -n auto -p no:cacheprovider tests/docs/test_notebooks.py

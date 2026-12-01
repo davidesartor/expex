@@ -174,5 +174,5 @@ no GPU numbers yet).
 ## More
 
 [The guide](docs/README.md), one page per topic with every feature and its examples ·
-[errors](docs/errors.md) by code ·
-[changelog](CHANGELOG.md)
+[the design](docs/design.md): why, how, what the ports measured, limits ·
+[errors](docs/errors.md) by code · [changelog](CHANGELOG.md)

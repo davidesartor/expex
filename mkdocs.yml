@@ -31,6 +31,8 @@ nav:
   - Porting JAX code: porting.md
   - Errors: errors.md
   - Equinox, Flax, Optax and Orbax: interop.md
+  - The design of expex: design.md
+  - Architecture: architecture.md
   - Changelog: changelog.md
 
 theme:
