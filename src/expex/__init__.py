@@ -31,9 +31,11 @@ from .annotations.types import (
 from .consts import eps, huge, tiny
 from .decorators import fn, random, remat
 from .function import Fn, compile_cache, config
+from .io import load, save
 from .keys import key, rng, seed
 from .masking import mask
 from .modules import ConfigWarning, build, module, struct
+from .sharding import device_put, shard, shardings
 from .staging.axes import einsum, rearrange
 from .staging.flow import Padded, bounded
 from .staging.loops import rows, stack
@@ -43,7 +45,7 @@ from . import tools  # isort: skip
 __all__ = [
     # decorate
     "fn", "random", "remat", "struct", "module", "build", "prove",
-    "mask", "eps", "tiny", "huge",
+    "save", "load", "mask", "shard", "shardings", "device_put", "eps", "tiny", "huge",
     # annotate
     "f16", "f32", "f64", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "c64", "c128",
     "Arr", "Bool", "Int", "UInt", "Float", "Complex", "Inexact", "Num",

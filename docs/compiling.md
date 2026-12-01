@@ -1,4 +1,4 @@
-# Keys and compiling
+# Keys, compiling and sharding
 
 [← Modules](modules.md) · [Contents](README.md)
 
@@ -118,3 +118,86 @@ float32
   them in bf16.)
 - Nothing changes for functions without a setting: no wrapper, no cost. With
   `jit`, the setting is read when the function is traced.
+
+## Sharding
+
+Every array's axes are named in its annotation, so say once which sizes are
+split over which mesh axes, and every array gets its sharding: no
+`PartitionSpec`s by hand.
+
+```python
+from jax.sharding import AxisType
+
+n = jax.device_count()                    # e.g. 8 devices: make_mesh((2, 4), ...)
+mesh = jax.make_mesh((n, 1), ("data", "model"), axis_types=(AxisType.Auto,) * 2)
+names = dict(B="data", D="model")
+
+print(expex.shardings(model, mesh, **names).blocks[0].w.spec)   # P('model',): w is f32[D, D]
+
+model = expex.device_put(model, mesh, **names)
+forward = expex.shard(Stack.__call__, mesh, **names)
+out = forward(model, jnp.ones((8 * n, 16))) # x: f32[B, D], and the result, split as B, D
+```
+
+- `expex.shardings(tree, mesh, **names)` gives the `NamedSharding`s of a model
+  (or of `jax.eval_shape(...)` of one, before any memory is used), with lists
+  of layers and nested modules; `expex.device_put` places a tree by them.
+- `expex.shard(f, mesh, **names)` is a compiled `f` with the arguments placed and
+  the result constrained by their annotations. Intermediates need nothing:
+  XLA propagates on `Auto` mesh axes. (`jax.make_mesh` makes `Explicit` ones
+  by default, where JAX asks for an `out_sharding` at contractions over a
+  split axis.)
+- Sizes not named are replicated, and so is a repeated one after its first
+  axis (`f32[D, D]` is `P("model", None)`). A mapping is a mesh axis, a tuple
+  of them, or `None`.
+- A size that its mesh axis cannot split evenly is an error naming the array:
+  `Stack.blocks[0].w: f32[D, D] has D = 6 on axis 0, which mesh axis 'model'
+  cannot split evenly (4 devices do not divide 6).`
+- Extra leading axes, which a call [maps over](functions.md#vectorising),
+  have no name, so they are replicated: annotate the batch (`x: f32[B, D]`) on
+  the function you shard to split it.
+
+### Training on a mesh
+
+A training step with an optax optimizer, whose state holds the model's moments,
+sharded like the model:
+
+```python optax
+import optax
+from typing import Any
+
+opt = optax.adam(1e-3)
+
+@expex.fn
+def train_step[B, D](model: Stack, opt_state, x: f32[B, D]) -> tuple[Stack, Any, f32]:
+    loss, grads = jax.value_and_grad(lambda m: (m(x) ** 2).mean())(model)
+    updates, opt_state = opt.update(grads, opt_state)
+    return optax.apply_updates(model, updates), opt_state, loss
+
+step = expex.shard(train_step, mesh, donate="auto", **names)
+opt_state = opt.init(model)
+for _ in range(3):
+    model, opt_state, loss = step(model, opt_state, jnp.ones((8 * n, 16)))  # both donated
+
+expex.save((model, opt_state), "state.npz")
+template = jax.eval_shape(lambda: (model, opt_state))       # in a new process: from the config
+model, opt_state = expex.load(template, "state.npz", mesh=mesh, names=names)
+print(opt_state[0].mu.blocks[0].w.sharding.spec)            # as the model's w
+```
+
+```
+P('model',)
+```
+
+- Unannotated parameters and results (`opt_state`, `Any`) are searched for
+  structs, which are placed and constrained by their own annotations; their
+  other arrays (the step count) keep their placement.
+- `donate=` is as for `@expex.fn(jit=True)`: parameter names, or `"auto"` for
+  what each call site reassigns.
+- `expex.save` and `expex.load` take the whole training state
+  ([Saving and loading](modules.md#saving-and-loading)); with `mesh=` and
+  `names=`, each array goes straight from the file to its devices.
+
+---
+
+[← Modules](modules.md) · [Contents](README.md)

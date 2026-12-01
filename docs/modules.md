@@ -1,6 +1,6 @@
 # Modules
 
-[← Functions](functions.md) · [Contents](README.md) · [Keys and compiling →](compiling.md)
+[← Functions](functions.md) · [Contents](README.md) · [Keys, compiling and sharding →](compiling.md)
 
 ```python
 from typing import Callable
@@ -148,10 +148,8 @@ misfit(): the return value does not match its annotation.
     D is 16 (from `model.blocks[0].w: f32[16, 16]`), but axis 0 of `return.blocks[5].w` is 8.
 ```
 
-- A list of identical modules held stacked, one array per field with a
-  leading layer axis (as a loop collects them, or `jax.vmap` builds them:
-  `jax.vmap(lambda k: Block(k, D=16))(keys)`), is indexed by row: `[5]` changes
-  row 5 of every array, as it changes the sixth module of a list.
+- Outside `@expex.fn` a model is frozen, as any frozen dataclass:
+  `model.replace(blocks=model.blocks[:12])` returns a copy with fields replaced.
 
 A method that assigns into `self` changes the model for its caller. Inside an
 `@expex.fn`, `y = cell(x)` rebinds `cell` to the new model, as it would change in
@@ -187,3 +185,77 @@ assert unroll(cell, jnp.ones((10, 4))).shape == (10, 4)
 
 The return annotation describes what the method's `return` gives (`y`); a method
 that returns `self` itself is left as written.
+
+
+## Saving and loading
+
+```python
+expex.save(model, "stack.npz")
+model = expex.load(Stack, "stack.npz")            # no __init__ call, no key needed
+model = expex.load(Stack, "stack.npz", D=16)      # and D must be 16
+```
+
+```
+>>> expex.load(Mamba, "mamba.npz")
+ShapeError: expex.load(Mamba, 'mamba.npz'):
+
+    layers[2].mixer.x_proj: declared f32[R + 2 * N, E], file has f32[40, 128]
+
+    axis 0 should be R + 2 * N = 36 (with N=16, R=4), but is 40.
+```
+
+- One `.npz` file, one array per field under a readable key
+  (`layers[2].mixer.x_proj`), so other tools can read it with `np.load`.
+- The structure comes from the class's annotations: nested structs, lists of
+  structs, NamedTuples, `X | None`. Every array is checked against its
+  annotation, with sizes shared across the whole model, as in a call.
+- Static fields that are plain data (numbers, strings, `None`, tuples and
+  lists of those) are saved too. Others, such as `act: Callable`, take the
+  class default. Without one, load into an existing model, which supplies the
+  structure and static fields: `expex.load(model, "stack.npz")`.
+- Keys missing from the file are an error, and so are extra keys unless you
+  pass `strict=False`.
+- A training state saves too: `expex.save((model, opt_state), path)` takes
+  any pytree holding structs, such as an optax state whose moments are
+  models, and `expex.load(template, path)` reads it back into a template of
+  the same structure (`jax.eval_shape` of one will do). `mesh=` and `names=`
+  load each array straight onto its devices
+  ([Sharding](compiling.md#training-on-a-mesh)).
+
+## Comparing models and checkpoints
+
+`expex.tools.diff(a, b)` compares two models, or files written by `expex.save`, field by
+field:
+
+```python
+small = Stack(jr.key(0), D=16, blocks=3)
+expex.save(small, "base.npz")
+grads = jax.grad(lambda m: (m(jnp.ones((4, 16))) ** 2).mean())(small)
+tuned = jax.tree.map(lambda p, g: p - 0.1 * g, small, grads)   # one SGD step
+print(expex.tools.diff("base.npz", tuned))
+```
+
+```
+6 changed, 0 unchanged
+
+                                   max |a−b|  relative  changed
+changed  blocks[1].b  f32[16]       2.50e-02  1.00e+00   100.0%
+changed  blocks[2].b  f32[16]       2.10e-02  1.00e+00   100.0%
+changed  blocks[0].b  f32[16]       1.89e-02  1.00e+00   100.0%
+changed  blocks[1].w  f32[16, 16]   2.96e-02  1.15e-01   100.0%
+changed  blocks[2].w  f32[16, 16]   3.45e-02  1.10e-01   100.0%
+changed  blocks[0].w  f32[16, 16]   1.89e-02  1.04e-01   100.0%
+```
+
+(The biases started at zero, so their relative change is 1.)
+
+Changes in structure come first (fields added or removed, such as a different
+number of layers, changed shapes or dtypes, changed static fields), then
+changed values, largest relative change ‖a−b‖ / max(‖a‖, ‖b‖) first, with the
+fraction of elements beyond `atol` / `rtol`. In a notebook (or with
+`.save("diff.html")`) it is a collapsible tree of the model, coloured by
+change, with a filter for unchanged fields.
+
+---
+
+[← Functions](functions.md) · [Contents](README.md) · [Keys, compiling and sharding →](compiling.md)

@@ -5,8 +5,8 @@ The full reference, one page per topic.
 | Page | Covers |
 |---|---|
 | [Functions](functions.md) | checked calls, sizes and axes by name (fixed ones too: `def f[R = 6]`), proofs, plain Python control flow, automatic batching, the annotation syntax |
-| [Modules](modules.md) | `@expex.module` and `@expex.struct`, building from the annotations, changing part of a model |
-| [Keys and compiling](compiling.md) | random keys, `jit` / `remat` / `donate`, gradients, mixed precision |
+| [Modules](modules.md) | `@expex.module` and `@expex.struct`, building from the annotations, changing part of a model, checkpoints, comparing models |
+| [Keys, compiling and sharding](compiling.md) | random keys, `jit` / `remat` / `donate`, gradients, mixed precision, sharding |
 | [Precision](debugging.md) | `eps` / `tiny` / `huge` |
 | [Errors](errors.md) | every error by its code (`EX101`): what triggers it, an example, and the fix |
 

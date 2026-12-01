@@ -83,6 +83,24 @@ from expex import f32, i32, Static
 | [EX410](#ex410) | An annotation used as a value |
 | [EX412](#ex412) | A declared size is never used |
 
+**5xx · Checkpoints**
+
+| Code | Error |
+|---|---|
+| [EX501](#ex501) | A field cannot be saved or loaded |
+| [EX502](#ex502) | The checkpoint's keys do not match the class |
+| [EX503](#ex503) | A loaded array does not match its annotation |
+| [EX504](#ex504) | An unknown size given to `expex.load` |
+| [EX505](#ex505) | A static field is missing from the checkpoint |
+
+**6xx · Sharding**
+
+| Code | Error |
+|---|---|
+| [EX601](#ex601) | The mesh has no such axis |
+| [EX602](#ex602) | A mesh axis does not divide a size |
+| [EX603](#ex603) | `expex.shardings` needs a value |
+
 **7xx · The prover and the tools**
 
 | Code | Error |
@@ -1311,6 +1329,244 @@ EX412 total: the size M is declared (a type parameter) but never used, neither i
 ```
 
 **Fix.** Remove it, or use it in an annotation or in the body.
+
+## 5xx · Checkpoints
+
+<a id="ex501"></a>
+
+### EX501 · A field cannot be saved or loaded
+
+`expex.save` or `expex.load` meets a field it cannot write or read (its
+annotation is not an array, a struct, or a list, tuple or dict of them), a
+field holding arrays that no annotation describes (a layer from another
+library, such as `eqx.nn.Linear`: saving would leave it out), or a class with
+no array fields at all.
+
+```python
+@expex.struct
+class Settings:
+    name: str = "base"
+
+try:
+    expex.save(Settings(), "settings.npz")
+except TypeError as e:
+    print(e.code, e)
+```
+
+```
+EX501 Settings has no array fields: nothing to save or load.
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex501
+```
+
+**Fix.** Save the module that holds the arrays; keep plain configuration in static
+fields of it (numbers and strings are saved with it). For a layer whose arrays
+are not annotated, annotate them.
+
+<a id="ex502"></a>
+
+### EX502 · The checkpoint's keys do not match the class
+
+The arrays in the file do not match the fields of the class being loaded: some
+are missing, or there are extra ones (with `strict=True`, the default).
+
+```python
+@expex.module
+class Old[D]:
+    w: f32[D] = 0.0
+
+@expex.module
+class New[D]:
+    w: f32[D] = 0.0
+    b: f32[D] = 0.0
+
+expex.save(Old(jr.key(0), D=3), "old.npz")
+try:
+    expex.load(New, "old.npz")
+except expex.ShapeError as e:
+    print(e.code, e)
+```
+
+```
+EX502 expex.load(New, 'old.npz'): the keys do not match.
+
+    missing from the file: b
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex502
+```
+
+**Fix.** Load into the class the file was saved from, or convert the checkpoint. Extra
+keys can be ignored with `strict=False`.
+
+<a id="ex503"></a>
+
+### EX503 · A loaded array does not match its annotation
+
+An array read from the file does not match the annotation of its field, or the
+sizes given to `expex.load`.
+
+```python
+@expex.module
+class Vec[D]:
+    w: f32[D] = 0.0
+
+expex.save(Vec(jr.key(0), D=3), "vec.npz")
+try:
+    expex.load(Vec, "vec.npz", D=4)
+except expex.ShapeError as e:
+    print(e.code, e)
+```
+
+```
+EX503 expex.load(Vec, 'vec.npz'):
+
+    w: declared f32[D], file has f32[3]
+
+    D is 4 (from D=4 passed to expex.load), but axis 0 of `w` is 3.
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex503
+```
+
+**Fix.** Pass the sizes the checkpoint was saved with, or load into the class it was
+saved from.
+
+<a id="ex504"></a>
+
+### EX504 · An unknown size given to `expex.load`
+
+`expex.load(cls, path, **sizes)` is given a size the class does not have.
+
+```python
+@expex.module
+class Row[D]:
+    w: f32[D] = 0.0
+
+expex.save(Row(jr.key(0), D=3), "row.npz")
+try:
+    expex.load(Row, "row.npz", N=3)
+except TypeError as e:
+    print(e.code, e)
+```
+
+```
+EX504 expex.load(Row, 'row.npz'): Row has no size `N` (its sizes: D).
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex504
+```
+
+**Fix.** Use the size names of the class (the message lists them).
+
+<a id="ex505"></a>
+
+### EX505 · A static field is missing from the checkpoint
+
+A static field of the class is not in the file (only numbers, strings, None and
+tuples or lists of those are saved) and has no default.
+
+```python
+@expex.module
+class Saved[D]:
+    w: f32[D] = 0.0
+
+@expex.module
+class Named[D]:
+    label: str
+    w: f32[D] = 0.0
+
+expex.save(Saved(jr.key(0), D=3), "saved.npz")
+try:
+    expex.load(Named, "saved.npz")
+except TypeError as e:
+    print(e.code, e)
+```
+
+```
+EX505 expex.load: the static field `label` (Named.label) is not in the file (only numbers, strings, None and tuples/lists of those are saved) and has no default. Load into a template instead: expex.load(model, path).
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex505
+```
+
+**Fix.** Load into a template, which gives the static fields their values:
+`expex.load(model, path)`; or give the field a default.
+
+## 6xx · Sharding
+
+<a id="ex601"></a>
+
+### EX601 · The mesh has no such axis
+
+A size is mapped to a mesh axis the mesh does not have.
+
+```python
+mesh = jax.make_mesh((1,), ("data",))
+
+@expex.module
+class Proj[D]:
+    w: f32[D, D] = jax.nn.initializers.normal()
+
+try:
+    expex.shardings(Proj(jr.key(0), D=4), mesh, D="model")
+except ValueError as e:
+    print(e.code, e)
+```
+
+```
+EX601 D='model': the mesh has no axis 'model' (its axes are 'data').
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex601
+```
+
+**Fix.** Use the names of the mesh's axes (the message lists them), or build the mesh
+with the axis.
+
+<a id="ex602"></a>
+
+### EX602 · A mesh axis does not divide a size
+
+A size mapped to a mesh axis is not divisible by the number of devices on that
+axis.
+
+```python
+mesh = jax.sharding.AbstractMesh((4,), ("model",))
+
+@expex.module
+class Wide[D]:
+    w: f32[D, D] = jax.nn.initializers.normal()
+
+try:
+    expex.shardings(Wide(jr.key(0), D=6), mesh, D="model")
+except ValueError as e:
+    print(e.code, e)
+```
+
+```
+EX602 Wide.w: f32[D, D] has D = 6 on axis 0, which mesh axis 'model' cannot split evenly (4 devices do not divide 6).
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex602
+```
+
+**Fix.** Choose sizes that the mesh axis divides, or map the size to another axis (or to
+none).
+
+<a id="ex603"></a>
+
+### EX603 · `expex.shardings` needs a value
+
+`expex.shardings` is given a class rather than a value (a list of layers has no
+length yet), or an annotation with a variadic shape and no value to give it a
+rank.
+
+```python
+@expex.module
+class Blocks[D]:
+    w: f32[D, D] = jax.nn.initializers.normal()
+
+try:
+    expex.shardings(Blocks, jax.make_mesh((1,), ("model",)), D="model")
+except TypeError as e:
+    print(e.code, e)
+```
+
+```
+EX603 expex.shardings needs a value, not the class Blocks (lists of layers have no length yet). Pass jax.eval_shape(lambda: Blocks(...)) instead.
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex603
+```
+
+**Fix.** Pass a value, or its shapes without allocating it:
+`jax.eval_shape(lambda: Blocks(jr.key(0), D=64))`.
 
 ## 7xx · The prover and the tools
 

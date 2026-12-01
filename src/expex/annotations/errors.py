@@ -8,7 +8,7 @@ DOCS_URL = "https://github.com/davidesartor/expex/blob/main/docs/errors.md"
 
 #: Every code, with the title of its section. Hundreds group them: 1 checked calls,
 #: 2 traced values and control flow, 3 modules, 4 sizes and annotations,
-#: 7 the prover and the tools, 8 decorators and settings.
+#: 5 checkpoints, 6 sharding, 7 the prover and the tools, 8 decorators and settings.
 CODES = {
     "EX101": "An argument does not match its annotation",
     "EX102": "The return value does not match its annotation",
@@ -50,6 +50,14 @@ CODES = {
     "EX409": "`expex.einsum` / `expex.rearrange` misused",
     "EX410": "An annotation used as a value",
     "EX412": "A declared size is never used",
+    "EX501": "A field cannot be saved or loaded",
+    "EX502": "The checkpoint's keys do not match the class",
+    "EX503": "A loaded array does not match its annotation",
+    "EX504": "An unknown size given to `expex.load`",
+    "EX505": "A static field is missing from the checkpoint",
+    "EX601": "The mesh has no such axis",
+    "EX602": "A mesh axis does not divide a size",
+    "EX603": "`expex.shardings` needs a value",
     "EX701": "The prover cannot invent a value",
     "EX702": "Holds at the sizes tried, but not proved",
     "EX703": "No sizes satisfy the constraints",
