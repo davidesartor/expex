@@ -1,5 +1,61 @@
 # Changelog
 
+## 0.3.0 · Tools, ecosystem and ports
+
+- `expex.tools.cost`: FLOPs, parameters and the largest array as formulas in the sizes, or
+  numbers for given sizes; `expex.debug.profile` per source line.
+- `expex.tools.summary`: parameters, bytes and FLOPs per module.
+- `expex.tools.diagram`: architecture diagrams drawn from the code, as SVG, PNG or an
+  interactive HTML page; `expex.tools.diagram.timed` colours them by measured time, and a
+  `ShapeError` carries `e.diagram` with the failing call in red.
+- `expex.tools.inspect`: summary, diagram, cost, activations and line profile on one page.
+- `expex.debug`: `shapes` (line by line), `find_nan`, `watch` (activations and
+  gradients per layer), `ops`, `timing`, `memory`.
+- Notebook displays for structs, errors, proofs and costs.
+- `@expex.fn` on Equinox and Flax NNX methods (sizes from annotated fields), and
+  inside Flax linen; structs and Equinox modules nest both ways.
+- Optax optimizes structs as they are; `expex.mask` builds optimizer masks and
+  Equinox partitions from paths and annotations. Orbax checkpoints structs.
+- jaxtyping annotations (`Float[Array, "b t"]`) are read as they are;
+  `python -m expex migrate jaxtyping` rewrites them in expex's style.
+- `expex.tools.annotate(f, *examples)` proposes annotations for plain JAX code from one
+  run, with `.diff()` and `.apply()`.
+- `python -m expex pkg/` proves a package from the terminal, with `--watch` on save;
+  `python -m expex shapes file.py --json` for editors, and a VS Code extension in
+  `editors/vscode/` (not published).
+- Seven projects ported as examples, each checked against the original and with
+  every shape proved: PureJaxRL PPO, mamba-jax, llama-2-jax, Pgx (Connect Four,
+  Othello), Vision Transformer, mctx (MuZero, Gumbel MuZero), JaxNeRF; a multi-device
+  training example; notebooks for each.
+- The ports against their originals on a quiet 4-core CPU, best of 25 rounds (median):
+  Mamba 5.2x forward (5.8x) and 5.4x gradients (6.0x), from writing the scan one step
+  at a time; Llama 1.08x forward, 1.61x gradients, 1.48x generation; Connect Four
+  1.50x, Othello 1.07x; PPO, mctx and Mamba generation the same; ViT slightly slower
+  (0.92x forward, 0.93x gradients) and NeRF's render slightly slower (0.96x).
+  Source: `benchmarks/results/cpu-2026-11-25-v0.1.md`.
+- Control-flow conversion is checked with a differential fuzzer (about 26,000
+  generated programs run as plain Python, eagerly, jitted, batched, under `vmap` and
+  `grad`).
+- The design essay (`docs/design.md`) and an architecture page for contributors.
+
+### Known limits
+
+- Python 3.14 only (annotations are read as text, PEP 649 / 749); Colab's hosted
+  runtimes do not have it yet.
+- Conversion needs the function's source. A call that changes its receiver or an
+  argument rebinds the caller's variable only as a statement of its own
+  (`y = cell(x)`, `normalize(x)`), not inside a larger expression.
+- Generators and recursion on traced values are not converted; views are copies
+  (after `row = x[i]`, write `x[i, j] = v`).
+- Automatic batching needs the extra axes in front, never maps over `self`, and can
+  hide mismatches in code whose annotations were never enforced.
+- Stateful Flax NNX modules cannot update state inside a mapped call or a loop over
+  layers.
+- `debug.find_nan`, parts of the prover and the merged dots read JAX internals; they
+  are tested on JAX 0.12.1 only.
+- Static type checkers need some `# type: ignore`s (see `docs/design.md`).
+- No GPU benchmarks yet; compile times are often longer than the originals'.
+
 ## 0.2.0 · Batching, compiling and models
 
 - A typed call given extra leading axes maps over them, so a layer written for one
