@@ -88,6 +88,11 @@ def test_size_arguments_vectorize_and_jit():
     assert split.vectorize(jnp.ones((3, 5, 8)), 2).shape == (3, 2, 5, 4)
 
 
+def test_size_arguments_in_the_signature():
+    assert str(split) == "<fn split[T, H, K](x: f32[T, H * K], heads: H) -> f32[H, T, K]>"
+    assert str(grid) == "<fn grid[H, W](shape: tuple[H, W]) -> f32[H, W]>"
+
+
 def test_a_tuple_of_sizes_names_the_axes():
     @fn
     def patches[H, W, P, Q, C](x: f32[H * P, W * Q, C], grid: tuple[H, W]) -> f32[H * W, P * Q * C]:

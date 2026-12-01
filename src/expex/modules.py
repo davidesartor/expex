@@ -115,6 +115,8 @@ def _decorate(compute: Any, is_module: bool, localns: dict[str, Any]) -> Callabl
             cls.replace = replace
         if not hasattr(cls, "sizes") and "sizes" not in fields:
             cls.sizes = _SIZES
+        if "_repr_html_" not in vars(cls):  # notebooks: a tree of the fields, built when displayed
+            cls._repr_html_, cls._repr_pretty_ = _repr_html, _repr_pretty
         cls.__expex_struct__ = True
         cls.__expex_module__ = is_module
         cls.__expex_compute__ = compute
@@ -124,6 +126,18 @@ def _decorate(compute: Any, is_module: bool, localns: dict[str, Any]) -> Callabl
         return cls
 
     return build
+
+
+def _repr_html(self: Any) -> str:
+    from .tools.display import struct_html
+
+    return struct_html(self)
+
+
+def _repr_pretty(self: Any, p: Any, cycle: bool) -> None:
+    from .tools.display import struct_text
+
+    p.text(f"{type(self).__name__}(...)" if cycle else struct_text(self))
 
 
 def _inherit_compute(cls: Any, compute: Any) -> None:

@@ -56,6 +56,11 @@ class Report:
         mod = getattr(self.fn.raw, "__module__", None)
         return f"{mod}.{self.fn.name}" if mod else self.fn.name
 
+    def _repr_html_(self) -> str:
+        from .display import reports_html
+
+        return reports_html([self])
+
     def _repr_pretty_(self, p: Any, cycle: bool) -> None:
         p.text(str(self))
 
@@ -489,6 +494,11 @@ class Reports(list):  # type: ignore[type-arg]
         return format_reports(self)
 
     __repr__ = __str__
+
+    def _repr_html_(self) -> str:
+        from .display import reports_html
+
+        return reports_html(self)
 
     def _repr_pretty_(self, p: Any, cycle: bool) -> None:
         p.text(str(self))

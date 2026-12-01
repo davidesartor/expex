@@ -81,6 +81,17 @@ class ShapeError(TypeError):
     #: The error's code (``EX101``), the section of ``docs/errors.md`` that explains it.
     code: str | None = None
 
+    def _repr_html_(self) -> str:
+        """In a notebook: the message, and ``e.diagram`` drawn below it (traced now, not when raised)."""
+        from ..tools.display import error_html
+
+        return error_html(self)
+
+    def _repr_pretty_(self, p: Any, cycle: bool) -> None:
+        from ..tools.display import error_text
+
+        p.text(error_text(self))
+
 
 class StageError(TypeError):
     """A value that must be known at trace time was traced (or vice versa)."""

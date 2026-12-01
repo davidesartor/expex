@@ -189,6 +189,11 @@ class Cost:
 
     __repr__ = __str__
 
+    def _repr_html_(self) -> str:
+        from .display import cost_html
+
+        return cost_html(self)
+
 
 def si(v: float | Fraction, unit: str = "") -> str:
     """``3.24 GFLOP``, ``25.2 M``, ``64 B``: three significant digits and an SI prefix."""
