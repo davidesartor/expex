@@ -149,6 +149,7 @@ Stack.__call__   (sizes: D, L)
 | `expex.shard(f, mesh, B="data", D="model")` | shardings from axis names | [Sharding](docs/compiling.md#sharding) |
 | `expex.tools.annotate(f, *examples)`, `python -m expex migrate jaxtyping` | annotations proposed for plain JAX code; jaxtyping code runs as it is | [Porting](docs/porting.md) |
 | Equinox, Flax, Optax, Orbax | `@expex.fn` on their modules; `expex.mask` for optimizer masks | [Interop](docs/interop.md) |
+| `python -m expex shapes file.py --json` | shapes and failures for editors; [VS Code](editors/vscode/) shows them inline | [Editors](docs/tools.md#vs-code) |
 
 ## More
 

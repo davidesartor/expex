@@ -136,3 +136,15 @@ python -m expex shapes model.py --json
 `@expex.fn`) and prints the diff; `--write` applies it, and a directory is
 searched for `.py` files. expex also reads jaxtyping annotations as they are,
 so the rewrite is optional: see [Coming from jaxtyping](porting.md#coming-from-jaxtyping).
+
+## VS Code
+
+[`editors/vscode/`](../editors/vscode/) is a small extension that runs this
+command on every save of a Python file, with the interpreter the Python extension
+has selected, and shows the shapes as inlay hints at the end of the lines and the
+failures as diagnostics. It is not published: its README says how to build and
+install it from source.
+
+---
+
+[← Precision and debugging](debugging.md) · [Contents](README.md) · [Porting JAX code →](porting.md)
