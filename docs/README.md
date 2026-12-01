@@ -15,3 +15,10 @@ The full reference, one page per topic.
 | [Equinox, Flax, Optax and Orbax](interop.md) | expex in Equinox and Flax modules, optimizers and masks (`expex.mask`), checkpoints with Orbax or `expex.save` |
 
 The short version is the [front page](../README.md).
+
+## Notebooks
+
+[`examples/notebooks/`](../examples/notebooks/) has a quickstart and one notebook
+per ported project, with their outputs. They need Python 3.14, which Colab's
+hosted runtimes do not offer yet: run them in Jupyter, or connect Colab to a
+local runtime ([how](../examples/notebooks/README.md#running-in-colab)).

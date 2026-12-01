@@ -200,6 +200,25 @@ P('model',)
   ([Saving and loading](modules.md#saving-and-loading)); with `mesh=` and
   `names=`, each array goes straight from the file to its devices.
 
+[`examples/multidevice/train.py`](../examples/multidevice/train.py) trains the
+transformer of `examples/` on a 4 × 2 data × model mesh of 8 simulated CPU
+devices with `names = dict(B="data", D="model")`: it prints each array's
+per-device shape, resumes from a checkpoint in a new process, and checks the
+losses against a 1-device run:
+
+```
+  array                      shape          spec                       per device
+  blocks[0].attn.wq [D,D]    (64, 64)       P('model',)                (32, 64)
+  opt mu.blocks[0].attn.wq   (64, 64)       P('model',)                (32, 64)
+  tokens  Int[B, T]          (32, 33)       P('data',)                 (8, 33)
+  hidden  f32[B, T, D]       (32, 33, 64)   P('data', None, 'model')   (8, 33, 32)
+
+step   8 devices   resumed (new process)    1 device   |8 - 1|
+   9    3.264118                            3.264118   2.4e-07
+  10    3.219189         3.219189  exact    3.219189   2.4e-07
+  11    3.016314         3.016314  exact    3.016314   0.0e+00
+```
+
 ---
 
 [← Modules](modules.md) · [Contents](README.md) · [Cost and diagrams →](cost-and-diagrams.md)
