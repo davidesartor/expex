@@ -27,8 +27,10 @@ from .dims import (
     describe,
     is_symbolic,
     param_dim,
+    resolve,
     short_dtype,
 )
+from . import jaxtyping as jt
 from .errors import Mismatch, code_of, coded, strip_see
 from .expr import Expr
 from .sym import dropped, evaluate, import_hint, texts
@@ -718,6 +720,21 @@ class StructSpec(Spec):
         )
 
 
+class ScopedStructSpec(StructSpec):
+    """A struct whose sizes are its own: each value binds them afresh, none is shared with the call."""
+
+    def match(self, value: Any, path: str, env: Env) -> None:
+        own = Env()
+        super().match(value, path, own)
+        if own.deferred:
+            resolve(own)
+
+    def replace_dims(self, f: Callable[[Any], Any]) -> "Spec":
+        return ScopedStructSpec(
+            self.cls, {n: s.replace_dims(f) for n, s in self.fields.items()}, self.label, invariants=self.invariants
+        )
+
+
 def _field_defaults(cls: type) -> set[str]:
     if dataclasses.is_dataclass(cls):
         return {
@@ -771,6 +788,11 @@ def _class_annotations(cls: type) -> dict[str, Any]:
                             f"be checked. Import it{import_hint(dtypes)}."
                         )) from None
                     continue
+                if (bare := jt.bare_stand_in(v)) is not None:
+                    raise coded("EX402", TypeError(
+                        f"{cls.__name__}: the annotation of the field `{k}` ({text}) uses {bare}, "
+                        f"which is not defined, so it could not be checked. Import it{import_hint({bare})}."
+                    ))
             out[k] = v
     return out
 
@@ -900,6 +922,20 @@ def parse_owner(cls: type) -> Spec:
     return OpaqueSpec()
 
 
+def _jaxtyping(ann: Any) -> Spec | None:
+    """A jaxtyping annotation (see ``jaxtyping.py``) as a spec; None if ``ann`` is not one."""
+    if isinstance(ann, type):
+        ann = jt.from_class(ann)
+    if isinstance(ann, jt.JtPyTree):
+        return OpaqueSpec(ann)  # not checked: expex has no "any pytree of X"
+    if not isinstance(ann, jt.JtArray):
+        return None
+    dims, var = jt.parse_shape(ann.dim_str, ann.written)
+    if ann.dtype == "key":
+        return KeySpec(dims, var)
+    return ArraySpec(ann.dtype, dims, var)
+
+
 def parse(ann: Any, subst: dict[Any, Any] | None = None, _stack: tuple[type, ...] = ()) -> Spec:
     """Turn an annotation into a :class:`Spec`."""
     subst = subst or {}
@@ -910,11 +946,25 @@ def parse(ann: Any, subst: dict[Any, Any] | None = None, _stack: tuple[type, ...
     if isinstance(ann, DType):
         return ArraySpec(ann, (), None)
     if isinstance(ann, ArrayAnn):
+        if len(ann.items) == 2 and type(ann.items[1]) is str:  # Float[Array, "b t"], expex's Float
+            out = _jaxtyping(jt.from_expex(ann.dtype, ann.items))
+            if out is not None:
+                return out
         dims, var = _parse_dims(ann.items, subst)
         return ArraySpec(ann.dtype, dims, var)
     if isinstance(ann, KeyAnn):
+        if len(ann.items) == 2 and type(ann.items[1]) is str:  # Key[Array, ""], expex's Key
+            out = _jaxtyping(jt.from_expex(ann, ann.items))
+            if out is not None:
+                return out
         dims, var = _parse_dims(ann.items, subst)
         return KeySpec(dims, var)
+    if isinstance(ann, (jt.JtArray, jt.JtPyTree)) or (
+        isinstance(ann, type) and type(ann).__module__.startswith("jaxtyping")
+    ):  # jaxtyping's Float[Array, "b t"], installed or not
+        out = _jaxtyping(ann)
+        if out is not None:
+            return out
     if isinstance(ann, StaticAnn):
         return StaticSpec(ann.inner, explicit=True)
     if isinstance(ann, BatchAnn):
@@ -935,6 +985,9 @@ def parse(ann: Any, subst: dict[Any, Any] | None = None, _stack: tuple[type, ...
             # `Static[int] | None`: the whole value is static
             plain = tuple(a.inner if isinstance(a, StaticAnn) else a for a in args)
             return StaticSpec(typing.Union[plain], explicit=True)  # type: ignore[arg-type]
+        one = jt.union(args)  # jaxtyping's PRNGKeyArray, Float[Array | np.ndarray, "b"]: one annotation
+        if one is not None:
+            return _jaxtyping(one)  # type: ignore[return-value]
         opts = tuple(parse(a, subst, _stack) for a in args)
         if not any(o.leafy for o in opts if not isinstance(o, NoneSpec)):
             return OpaqueSpec(ann)
@@ -996,6 +1049,11 @@ def parse(ann: Any, subst: dict[Any, Any] | None = None, _stack: tuple[type, ...
             if attrs:
                 fields = {n: s for n, s in fields.items() if s.leafy and not isinstance(s, StaticSpec)}
             if any(s.leafy for s in fields.values()):
+                if _stack and not params and any(jt.uses(anns.get(n)) for n in names):
+                    # jaxtyping's names in the fields of a module inside another one: each value
+                    # has its own (a stack of layers of different widths), as jaxtyping checks
+                    # a module's fields when that module is built
+                    return ScopedStructSpec(cls, fields, label, inner)
                 return StructSpec(cls, fields, label, inner)
     return OpaqueSpec(ann)
 

@@ -28,6 +28,7 @@ nav:
   - Cost and diagrams: cost-and-diagrams.md
   - Precision and debugging: debugging.md
   - Errors: errors.md
+  - Equinox, Flax, Optax and Orbax: interop.md
   - Changelog: changelog.md
 
 theme:

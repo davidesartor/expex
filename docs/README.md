@@ -10,5 +10,6 @@ The full reference, one page per topic.
 | [Cost and diagrams](cost-and-diagrams.md) | FLOPs and parameters as formulas, line profiles, architecture diagrams |
 | [Precision and debugging](debugging.md) | `eps` / `tiny` / `huge`, NaN hunting, shapes, memory, watching layers |
 | [Errors](errors.md) | every error by its code (`EX101`): what triggers it, an example, and the fix |
+| [Equinox, Flax, Optax and Orbax](interop.md) | expex in Equinox and Flax modules, optimizers and masks (`expex.mask`), checkpoints with Orbax or `expex.save` |
 
 The short version is the [front page](../README.md).

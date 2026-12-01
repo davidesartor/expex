@@ -26,6 +26,15 @@ classifiers = [
 dependencies = ["jax>=0.12", "numpy>=2.0"]
 
 [project.optional-dependencies]
+# the libraries expex works with (docs/interop.md), tested with these versions
+interop = [
+    "equinox>=0.13",
+    "flax>=0.12",
+    "optax>=0.2.9",
+    "orbax-checkpoint>=0.12",
+    "jaxtyping>=0.3",
+    "beartype>=0.20",
+]
 # PNG export of diagrams without a browser (with Playwright or Chromium installed, it uses those)
 png = ["matplotlib>=3.8"]
 # the notebooks in examples/notebooks/ (build.py --execute also needs Playwright for the images)

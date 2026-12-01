@@ -188,14 +188,18 @@ def evaluate(text: str, glb: dict[str, Any], scope: dict[str, Any], params: Any 
     for p in params:
         sym.setdefault(p, Sym(p))
     sym["self"] = _Self()
+    from .jaxtyping import stand_ins
+
+    sym.update(stand_ins(text, glb, scope))  # Float[Array, "b t"] with jaxtyping imported only for type checkers
     out = eval(text, glb, sym)  # noqa: S307
     return evaluate(out, glb, scope, params) if isinstance(out, str) else out
 
 
-#: Names that only mean an array annotation: expex's dtypes and categories.
+#: Names that only mean an array annotation: expex's dtypes and categories, jaxtyping's.
 ANNOTATION_NAMES = frozenset(
     "f16 f32 f64 bf16 i8 i16 i32 i64 u8 u16 u32 u64 c64 c128 Arr Bool Int UInt Float Complex "
-    "Inexact Num Key Static Batch".split()
+    "Inexact Num Key Static Batch Shaped Real Integer Array Float16 Float32 Float64 Int32 Int64 "
+    "BFloat16 PRNGKeyArray".split()
 )
 DTYPE_LIKE = re.compile(r"(bf|[fiuc])(8|16|32|64|128)")
 

@@ -162,7 +162,7 @@ class JitCalls:
         assert g is not None
         if self.off or (not g.jit and self._numbers(g, args, kwargs)):
             return g._direct(args, kwargs)
-        settings = tuple(vars(config).values())
+        settings = (tuple(vars(config).values()), type(config)._vectorize_set)
         try:
             compiled = self.jits.get(settings) or self._build(g, settings)
         except TypeError:  # a setting that cannot be a cache key

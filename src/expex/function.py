@@ -18,6 +18,7 @@ import numpy as np
 from jax.core import Tracer
 
 from . import batching, keys
+from .annotations import jaxtyping as jt
 from .annotations import messages, sym
 from .annotations.dims import DExpr, DName, Env, _solve, _solve_symbolic, is_symbolic, resolve
 from .annotations.errors import Mismatch, ShapeError, StageError, code_of, coded
@@ -71,6 +72,9 @@ class Config:
         self.unroll_layers: int = int(os.environ.get("EXPEX_UNROLL_LAYERS", "32"))
         #: Map a call over extra leading axes of its arguments, when that is all that
         #: keeps them from matching (``@expex.fn(vectorize=False)`` opts one function out).
+        #: Functions annotated jaxtyping's way (``Float[Array, "b t"]``) are left out
+        #: unless this is set explicitly (here, by ``expex.config(vectorize=...)`` or by
+        #: ``EXPEX_VECTORIZE``), or the function says ``vectorize=True``.
         self.vectorize: bool = os.environ.get("EXPEX_VECTORIZE", "1") not in ("0", "false", "")
         #: Outside ``jax.jit``, run a mapped call (``f.vectorize``, or mapped
         #: automatically) compiled from its second call with the same shapes on.
@@ -84,6 +88,15 @@ class Config:
         #: Rewrite ``if`` / ``while`` / ``for`` on traced values into ``lax`` control
         #: flow, and sizes used by name in the body, when a function is decorated.
         self.rewrite_control_flow: bool = os.environ.get("EXPEX_REWRITE_CONTROL_FLOW", "1") not in ("0", "false", "")
+
+    #: Whether ``vectorize`` was set explicitly (see ``Fn._auto``): kept off the
+    #: instance, so it is not a setting.
+    _vectorize_set: bool = "EXPEX_VECTORIZE" in os.environ
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name == "vectorize" and "vectorize" in vars(self):  # set after __init__: explicit
+            Config._vectorize_set = True
+        object.__setattr__(self, name, value)
 
     def __call__(self, **changes: Any) -> "_Scoped":
         """``with expex.config(checked=False): ...`` changes settings inside the block."""
@@ -100,14 +113,19 @@ class _Scoped:
     def __init__(self, cfg: Config, changes: dict[str, Any]):
         self.cfg, self.changes = cfg, changes
         self.saved: dict[str, Any] = {}
+        self.was_set = False
 
     def __enter__(self) -> Config:
         self.saved = {k: getattr(self.cfg, k) for k in self.changes}
+        self.was_set = Config._vectorize_set
         vars(self.cfg).update(self.changes)
+        if "vectorize" in self.changes:
+            Config._vectorize_set = True
         return self.cfg
 
     def __exit__(self, *exc: Any) -> None:
         vars(self.cfg).update(self.saved)
+        Config._vectorize_set = self.was_set
 
 
 config = Config()
@@ -268,7 +286,8 @@ class Fn(Generic[P, R]):
         #: Set by ``@expex.random``: the function gets an implicit PRNG key.
         self.random = False
         #: ``@expex.fn(vectorize=...)``: whether a call maps over extra leading axes of its
-        #: arguments by itself. None follows ``expex.config.vectorize`` (on by default).
+        #: arguments by itself. None follows ``expex.config.vectorize`` (on by default),
+        #: except for jaxtyping-annotated functions (``_jaxtyping``): off unless set.
         self.auto_vectorize: bool | None = None
         #: ``@expex.fn(jit=...)``: None follows ``expex.config.jit``.
         self.jit: bool | None = None
@@ -353,6 +372,17 @@ class Fn(Generic[P, R]):
             raw_texts = sym.texts(raw)
             for k in self._pending:
                 self._unknown_in(k, raw_texts.get(k), glb, scope, names)
+        #: Annotated jaxtyping's way: such annotations were often never enforced, so a
+        #: call does not map over extra leading axes unless asked to (``_auto``).
+        self._jaxtyping = any(jt.uses(v) for v in anns.values())
+        for k, v in anns.items():
+            if (bare := jt.bare_stand_in(v)) is not None:
+                # `x: Int` with nothing imported: read as jaxtyping's, which needs a subscript
+                what = "the result" if k == "return" else f"`{k}`"
+                raise coded("EX402", TypeError(
+                    f"{self.name}: the annotation of {what} uses {bare}, which is not defined, "
+                    f"so it could not be checked. Import it{sym.import_hint({bare})}."
+                ))
         self._derive = derive
         self.params: dict[str, Param] = {}
         for name, p in self._sig.parameters.items():
@@ -492,6 +522,7 @@ class Fn(Generic[P, R]):
                 try:
                     ann = sym.evaluate(text, glb, scope, self.params)
                     spec = parse(ann)
+                    self._jaxtyping = self._jaxtyping or jt.uses(ann)
                 except Exception:
                     self._unknown_in(k, text, glb, scope, self.params)
                     continue
@@ -601,6 +632,8 @@ class Fn(Generic[P, R]):
         """Whether calls map over extra leading axes by themselves."""
         if self.auto_vectorize is not None:
             return self.auto_vectorize
+        if self._jaxtyping and not Config._vectorize_set:
+            return False
         return config.vectorize
 
     def _extra_rank(self, args: tuple[Any, ...], kwargs: dict[str, Any]) -> bool:
@@ -888,7 +921,7 @@ class Fn(Generic[P, R]):
 
     @property
     def __globals__(self) -> dict[str, Any]:
-        """The function's module globals, for decorators that read them."""
+        """The function's module globals: decorators that read them (jaxtyping's ``@jaxtyped``) accept an ``Fn``."""
         return getattr(self.raw, "__globals__", {})
 
     @property

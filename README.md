@@ -147,6 +147,7 @@ Stack.__call__   (sizes: D, L)
 | `expex.debug.shapes`, `.find_nan`, `.watch` | shapes line by line, where a NaN first appeared, activations and gradients per layer | [Debugging](docs/debugging.md) |
 | `@expex.fn(jit=, random=, remat=, donate="auto", compute_dtype=jnp.bfloat16)` | compile, implicit keys, remat, buffer donation, mixed precision | [Compiling](docs/compiling.md) |
 | `expex.shard(f, mesh, B="data", D="model")` | shardings from axis names | [Sharding](docs/compiling.md#sharding) |
+| Equinox, Flax, Optax, Orbax | `@expex.fn` on their modules; `expex.mask` for optimizer masks | [Interop](docs/interop.md) |
 
 ## More
 
