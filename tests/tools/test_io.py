@@ -15,6 +15,8 @@ from expex import f32
 from expex.io import load, save
 
 ROOT = pathlib.Path(__file__).parents[2]
+sys.path.insert(0, str(ROOT / "examples" / "mamba"))
+import mamba  # noqa: E402
 
 
 @expex.module
@@ -186,6 +188,22 @@ def test_unsaved_static_without_default(tmp_path):
     assert load(m, p).act is jnp.sin
 
 
+def test_mamba(tmp_path):
+    model = mamba.Mamba.create(jr.key(0), vocab=20, d=16, layers=2, state=4)
+    p = tmp_path / "mamba.npz"
+    save(model, p)
+    assert "layers[1].mixer.x_proj" in _keys(p)
+    back = load(mamba.Mamba, p, D=16)
+    tokens = jnp.arange(6) % 20
+    np.testing.assert_allclose(back(tokens), model(tokens), rtol=1e-6)
+    assert back.layers[0].norm.eps == model.layers[0].norm.eps
+
+    _rewrite(p, **{"layers[1].mixer.x_proj": np.zeros((40, 32), np.float32)})
+    with pytest.raises(expex.ShapeError) as e:
+        load(mamba.Mamba, p)
+    assert "layers[1].mixer.x_proj: declared f32[R + 2 * N, E], file has f32[40, 32]" in str(e.value)
+
+
 def test_bfloat16(tmp_path):
     p = tmp_path / "h.npz"
     @expex.struct
@@ -228,6 +246,14 @@ def test_pytree_of_structs(net, tmp_path):
     np.savez(tmp_path / "b.npz", **arrays)
     with pytest.raises(expex.ShapeError, match=r"\['opt'\]\[0\]\.mu\.proj"):
         load(state, tmp_path / "b.npz")
+
+
+def test_pytree_into_an_abstract_template(tmp_path):
+    model = mamba.Mamba.create(jr.key(0), vocab=20, d=16, layers=2, state=4)
+    state = (model, Moments(jnp.int32(3), jax.tree.map(jnp.zeros_like, model)))
+    save(state, tmp_path / "m.npz")
+    loaded = load(jax.eval_shape(lambda: state), tmp_path / "m.npz")  # no memory used for the template
+    assert all(jnp.array_equal(a, b) for a, b in zip(jax.tree.leaves(loaded), jax.tree.leaves(state)))
 
 
 def test_names_need_a_mesh(net, tmp_path):

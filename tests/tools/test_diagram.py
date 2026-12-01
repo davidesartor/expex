@@ -36,6 +36,11 @@ def transformer():
     return load("diagram_transformer", ROOT / "examples" / "transformer.py")
 
 
+@pytest.fixture(scope="module")
+def mamba():
+    return load("diagram_mamba", ROOT / "examples" / "mamba" / "mamba.py")
+
+
 def labels(d: Diagram, kind: str | None = None) -> list[str]:
     return [label for _, k, label, _ in d.nodes if kind in (None, k)]
 
@@ -164,6 +169,35 @@ def test_sizes_and_bound_methods(transformer):
     assert labels(d, "out") == ["return f32[T, 50]"] and "× 4" in d.boxes.values()
     with pytest.raises(TypeError, match="unknown size or parameter `Q`"):
         diagram(transformer.Transformer.__call__, Q=3)
+
+
+def test_mamba(mamba):
+    d = diagram(mamba.Mamba.__call__)
+    assert box_of(d, "Block.__call__") == "× L"
+    assert labels(d, "out") == ["return f32[T, V]"]
+    assert node(d, "RMSNorm")[2] == "RMSNorm.__call__ · vectorized\nf32[D] → f32[D]"
+    check_svg(d)
+    assert drawn(d, "RMSNorm")[1] == "f-s0f k-s0"  # in the colour of the tokens' stream
+
+
+def test_mixer_time_loop(mamba):
+    d = diagram(mamba.Mixer.__call__)
+    scan = node(d, "selective_scan")
+    assert scan[2].endswith("→ f32[T, E]") and node(d, "Mixer.conv")[2] == "Mixer.conv\nf32[T, E] → f32[T, E]"
+    conv = node(d, "Mixer.conv")[0]
+    assert [t for _, v, t in d.edges if v == conv] == ["f32[T, E]"]  # the slice xz[:, :E] is passed through
+    assert edge(d, "Mixer.conv", "selective_scan") == "f32[T, E]"
+    d2 = diagram(mamba.Mixer.__call__, depth=2)
+    loop = [b for b, label in d2.boxes.items() if label == "× T"]
+    assert loop and "selective_scan" in d2.boxes.values()
+    inside = sorted(n[2] for n in d2.nodes if f"b{n[3]}" == loop[0])
+    assert inside == ["elementwise\nmul · add", "matmul"]  # h = exp(dt A) h + dt u B, then h @ C[t]
+    assert titles(d2) == ["Mixer.conv", "selective_scan", "loop  × T"]
+    check_svg(d2)
+    texts = text(ET.fromstring(d.svg))
+    assert "T × E" in texts  # the slice xz[:, :E] enters Mixer.conv: written by the arrow
+    assert labels(d, "op").count("+") == 1  # selective_scan(...) + u * skip
+    check_svg(d)
 
 
 @expex.fn

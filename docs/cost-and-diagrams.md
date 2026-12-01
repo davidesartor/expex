@@ -121,7 +121,7 @@ Transformer.__call__
 - Each call to an `@expex.fn` is a rounded box. `depth=2`, or a click on the
   page, opens it into a container holding the calls inside. A loop over
   identical layers is `Name × L`. While closed, it is drawn as a stack of
-  layers.
+  layers. The selective scan in `examples/mamba/` is a container `loop × T`.
   A traced `if` or `while` is a dashed container too.
 - Between calls, only operations that say what the model does are drawn
   (`matmul`, `index`, `sum`, `conv`, ...). A `sum` divided by the number of

@@ -123,6 +123,20 @@ def test_unknown_size(tf_model):
         summary(tf_model, Q=3)
 
 
+def test_mamba():
+    mamba = load("summary_mamba", "examples/mamba/mamba.py")
+    model = mamba.Mamba.create(jr.key(0), vocab=100, d=64, layers=3)
+    s = summary(model, T=24)
+    rows = by_path(s)
+    assert [p for p in rows if "[" in p and "[*]" not in p] == []  # no per-layer rows
+    assert rows["layers[*]"].count == 3
+    assert rows["layers[*].mixer"].label == "Mixer[D=64, E=128, N=16, R=4, K=4]"
+    assert rows["layers[*].mixer.x_proj"].label == "f32[R + 2 * N, E]"
+    assert rows["layers[*].mixer.x_proj"].formula.format() == "2·E·N + E·R"
+    check_totals(s, model)
+    assert s.total.flops_value == expex.tools.cost(model.__call__, T=24).flops.value
+
+
 @expex.module
 class Linear[I, O]:
     w: f32[I, O] = jax.nn.initializers.normal()
