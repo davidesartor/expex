@@ -61,11 +61,19 @@ def test_keywords_tuples_transpose_and_dim_classes():
     assert jnp.allclose(total(x), x.sum((0, 1)))
 
 
-def test_variadics():
+def test_struct_dimensions_and_variadics():
+    @expex.module
+    class Pool[D]:
+        w: f32[D]
+
+        def __call__[T](self, x: f32[T, D]) -> f32[T]:
+            return (x * self.w).sum(D)
+
     @fn
     def flat[*B, D](x: f32[*B, D]) -> f32[D]:
         return x.sum(B)
 
+    assert Pool(jnp.ones(4))(jnp.ones((3, 4))).shape == (3,) and expex.prove(Pool.__call__).ok
     assert flat(jnp.ones((2, 3, 4))).shape == (4,)
 
 
@@ -157,6 +165,18 @@ def test_sizes_defined_in_the_body():
 
     with pytest.raises(ShapeError):
         wrong(x, 2)
+
+    @expex.struct
+    class Att[D]:
+        w: f32[D, D]
+        heads: int = 2
+
+        def split[T](self, x: f32[T, D]) -> f32[H, T, K]:
+            H, K = self.heads, D // self.heads
+            assert D % self.heads == 0
+            return x.reshape(T, H, K).transpose(H, T, K)
+
+    assert Att(jnp.eye(8)).split(jnp.ones((3, 8))).shape == (2, 3, 4) and expex.prove(Att.split).ok
 
     @fn
     def ordinary[N](x: f32[N]) -> f32[N]:

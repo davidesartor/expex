@@ -68,6 +68,48 @@ attend(): argument `k` does not match its annotation.
   see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex101
 ```
 
+### Models are classes, loops are loops, batches map themselves
+
+```python
+# JAX
+def init(key, D, L):
+    # stacked by hand so lax.scan can loop
+    w = jr.normal(key, (L, D, D)) * 0.1
+    return {"w": w, "b": jnp.zeros((L, D))}
+
+def stack(params, x):
+    def layer(x, p):
+        y = p["w"] @ x + p["b"]
+        return x + jax.nn.gelu(y), None
+    x, _ = jax.lax.scan(layer, x, params)
+    return x
+
+params = init(jr.key(0), D=64, L=12)
+ys = jax.vmap(stack, in_axes=(None, 0))(params, jnp.ones((8, 64)))
+
+# expex
+@expex.module
+class Block[D]:
+    w: f32[D, D] = jax.nn.initializers.normal(0.1)
+    b: f32[D] = 0.0
+
+    def __call__(self, x: f32[D]) -> f32[D]:
+        y = self.w @ x + self.b
+        return x + jax.nn.gelu(y)
+
+@expex.module
+class Stack[D]:
+    blocks: list[Block[D]]
+
+    def __call__(self, x: f32[D]) -> f32[D]:
+        for block in self.blocks:  # identical layers: one lax.scan
+            x = block(x)
+        return x
+
+model = Stack(jr.key(0), D=64, blocks=12)  # a key first: built from the annotations
+ys = model(jnp.ones((8, 64)))  # extra leading axes are mapped over
+```
+
 ## What the annotations give you
 
 | You write | You get | Guide |
@@ -75,6 +117,7 @@ attend(): argument `k` does not match its annotation.
 | `f32[T + 1]`, `f32[heads, D // heads]`, `def f[R = 6]`, `x.sum(T)` | derived and fixed sizes, axes by name; helpers defined inside a call see its sizes | [Functions](docs/functions.md#sizes-and-axes-by-name) |
 | plain `if`, `while`, `for` | on traced values, become `lax.cond`, `lax.while_loop`, `lax.scan` | [Functions](docs/functions.md#plain-python-on-traced-values) |
 | `expex.prove(f)`, `pytest --expex pkg` | shapes proved for every size, also in CI | [Functions](docs/functions.md#proofs-without-data) |
+| `model.blocks[5].w = v` in an `@fn` | a copy with one part changed, checked against its annotation | [Modules](docs/modules.md#changing-part-of-a-model) |
 | `@expex.fn(jit=, random=, remat=, donate="auto")` | compile, implicit keys, remat, buffer donation | [Compiling](docs/compiling.md) |
 
 ## More

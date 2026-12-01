@@ -36,20 +36,6 @@ def _rebuild_if(s: ast.If, then: list[ast.stmt], other: list[ast.stmt]) -> ast.I
     return new
 
 
-def _index_expr(node: ast.expr) -> ast.expr:
-    """A subscript's index as an ordinary expression (``1:3`` -> ``slice(1, 3)``)."""
-    if isinstance(node, ast.Slice):
-        none = ast.Constant(None)
-        return ast.Call(
-            func=_flow_attr("slice_"),
-            args=[node.lower or none, node.upper or none, node.step or none],
-            keywords=[],
-        )
-    if isinstance(node, ast.Tuple):
-        return ast.Tuple(elts=[_index_expr(e) for e in node.elts], ctx=ast.Load())
-    return node
-
-
 def _path(t: ast.AST) -> tuple[ast.Name, list[ast.expr]] | None:
     """``x.a[i].b`` as the variable ``x`` and its attribute and subscript steps, outermost first."""
     steps: list[ast.expr] = []
@@ -64,6 +50,20 @@ def _step(t: ast.expr) -> ast.expr:
     is_attr = isinstance(t, ast.Attribute)
     key = ast.Constant(t.attr) if is_attr else _index_expr(t.slice)
     return ast.Tuple(elts=[ast.Constant(is_attr), key], ctx=ast.Load())
+
+
+def _index_expr(node: ast.expr) -> ast.expr:
+    """A subscript's index as an ordinary expression (``1:3`` -> ``slice(1, 3)``)."""
+    if isinstance(node, ast.Slice):
+        none = ast.Constant(None)
+        return ast.Call(
+            func=_flow_attr("slice_"),
+            args=[node.lower or none, node.upper or none, node.step or none],
+            keywords=[],
+        )
+    if isinstance(node, ast.Tuple):
+        return ast.Tuple(elts=[_index_expr(e) for e in node.elts], ctx=ast.Load())
+    return node
 
 
 # ---------------------------------------------------------------- generation
@@ -891,8 +891,9 @@ class _Converter:
         return new
 
     def _updatable(self, t: ast.AST) -> bool:
-        """``x[i]`` or ``x.a`` of a local variable ``x``."""
-        return isinstance(t, (ast.Subscript, ast.Attribute)) and isinstance(t.value, ast.Name) and t.value.id in self.locals
+        """``x[i]``, ``x.a`` or a longer path such as ``x.a[i].b`` of a local variable ``x``."""
+        path = _path(t)
+        return path is not None and path[0].id in self.locals
 
     def _assign(self, target: ast.expr, value: str) -> list[ast.stmt]:
         """``target = value``, with tuples unpacked one element at a time and in-place updates rewritten."""
@@ -915,16 +916,20 @@ class _Converter:
             target, op = s.target, type(s.op).__name__
         else:
             return None
-        base = getattr(target, "value", None)
-        if not (isinstance(base, ast.Name) and base.id in self.locals):
+        path = _path(target)
+        if path is None or path[0].id not in self.locals:
             return None
+        base, steps = path
         # A variable a nested function reads is rebound here, in its own scope, so the
         # function sees the new value as it would the mutated array. (A statement that
         # assigns it is then not moved into a generated helper: see `_blocked`.)
         if base.id in self.declared or _has_walrus(s):
             return None
-        if isinstance(target, ast.Subscript):
-            where: ast.expr = _index_expr(target.slice)
+        if len(steps) > 1:  # x.a[i].b: the steps from x down
+            where: ast.expr = ast.Tuple(elts=[_step(t) for t in steps], ctx=ast.Load())
+            helper = "setpath_" if op is None else "augpath_"
+        elif isinstance(target, ast.Subscript):
+            where = _index_expr(target.slice)
             helper = "setitem_" if op is None else "augitem_"
         elif isinstance(target, ast.Attribute):
             where = ast.Constant(target.attr)

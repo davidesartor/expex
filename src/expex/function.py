@@ -985,9 +985,28 @@ class BoundFn(Generic[P, R]):
 jax.tree_util.register_pytree_node(BoundFn, lambda b: ((b.obj,), b.fn), lambda fn, ch: BoundFn(fn, ch[0]))
 
 
+class BoundCompiled(functools.partial):  # type: ignore[type-arg]
+    """A compiled method bound to an instance: called as directly as ``jax.jit``'s own, ``.vectorize`` bound too."""
+
+    @property
+    def __func__(self) -> Any:
+        return self.func
+
+    @property
+    def __self__(self) -> Any:
+        return self.args[0]
+
+    def vectorize(self, *args: Any, **kwargs: Any) -> Any:
+        __tracebackhide__ = True
+        return getattr(self.func, "vectorize")(self.args[0], *args, **kwargs)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.func, name)
+
+
 def unwrap(f: Any) -> Any:
     """The ``Fn`` (or ``BoundFn``) under wrappers such as ``jax.jit``, else ``f`` itself."""
-    if isinstance(f, types.MethodType):  # e.g. a jitted method, bound to an instance
+    if isinstance(f, (types.MethodType, BoundCompiled)):  # e.g. a jitted method, bound to an instance
         inner = unwrap(f.__func__)
         return inner.__get__(f.__self__) if isinstance(inner, Fn) else f
     g = f

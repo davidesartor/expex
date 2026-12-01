@@ -521,6 +521,18 @@ def setpath_(value: Any, obj: Any, steps: tuple[tuple[bool, Any], ...], inner: b
     return _put(value, obj, steps[0], inner)
 
 
+def augpath_(obj: Any, steps: tuple[tuple[bool, Any], ...], value: Callable[[], Any], op: str) -> Any:
+    """``obj.a[i].b op= value``."""
+    parents = [obj]
+    for step in steps[:-1]:
+        parents.append(_get(parents[-1], step))
+    is_attr, key = steps[-1]
+    new = (augattr_ if is_attr else augitem_)(parents[-1], key, value, op)
+    for parent, step in zip(parents[-2::-1], steps[-2::-1]):
+        new = _put(new, parent, step, parent is not obj)
+    return new
+
+
 def method_(obj: Any, name: str, *args: Any, **kwargs: Any) -> Any:
     """``obj.sort()`` and the like, in place as NumPy has it: a JAX array gives a new array."""
     if _replaceable(obj):

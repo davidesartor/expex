@@ -154,6 +154,12 @@ def test_the_old_slice_spelling_is_refused():
     assert "`R:6` in `x: f32[R:6, 7]` declares a size in the annotation, which expex no longer reads" in str(e.value)
     assert "def f[R = 6](...) (or R = Literal[6] for type checkers)" in str(e.value)
 
+    with pytest.raises(TypeError, match=r"class Old\[N = 3\]"):
+
+        @expex.struct
+        class Old:
+            w: f32[N:3, 4]  # type: ignore[misc]  # noqa: F821
+
 
 def test_dim_classes_keep_working_alongside():
     class RGB(Dim, size=3): ...
@@ -205,3 +211,54 @@ def test_a_class_s_fixed_sizes():
     assert total(Pair(jnp.ones((3, 4)))).shape == (4,)
     with pytest.raises(ShapeError, match="axis 0 should be N, which is fixed at 3, but is 2"):
         total(Pair(jnp.ones((2, 4))))
+
+
+def test_expex_struct():
+    @expex.module
+    class Grid[GR = 2, GC = 3]:
+        cells: f32[GR, GC]
+
+        def __call__(self, x: f32[GC]) -> f32[GR]:
+            return self.cells @ x + jnp.zeros(GR)
+
+    g = Grid(cells=jnp.ones((2, 3)))
+    assert g(jnp.ones(3)).shape == (2,)
+    assert expex.prove(Grid.__call__).ok
+
+
+def test_a_struct_built_from_a_key_with_fixed_and_free_sizes():
+    @expex.module
+    class Layer[N, R = 6]:
+        w: f32[N, R] = jax.nn.initializers.normal(0.1)
+        b: f32[R] = jax.nn.initializers.zeros
+
+    layer = Layer(jax.random.key(0), N=3)
+    assert layer.w.shape == (3, 6) and layer.b.shape == (6,)
+    assert layer.sizes == {"N": 3}
+    with pytest.raises(TypeError, match="unexpected keyword argument 'R'"):
+        Layer(jax.random.key(0), N=3, R=5)  # fixed: not a size to give
+
+    @fn
+    def first[M](layer: Layer[M]) -> f32[M]:  # Layer[M]: Python fills in R = 6
+        return layer.w[:, 0]
+
+    assert first.signature == "first[M](layer: Layer[M]) -> f32[M]"
+    assert first(layer).shape == (3,)
+    with pytest.raises(ShapeError, match="axis 1 should be R, which is fixed at 6, but is 5"):
+        first(Layer(jnp.ones((3, 5)), jnp.ones(5)))
+    with pytest.raises(TypeError, match="Layer's size R is fixed at 6, but is given as 5"):
+
+        @fn
+        def other[M](layer: Layer[M, 5]) -> f32[M]:  # type: ignore[type-arg]
+            return layer.w[:, 0]
+
+
+def test_a_struct_with_a_bad_default():
+    with pytest.raises(TypeError) as e:
+
+        @expex.struct
+        class Bad[K = "two"]:
+            a: f32[K]
+
+    assert e.value.code == "EX404"  # type: ignore[attr-defined]
+    assert "Bad: the type parameter K has the default 'two'" in str(e.value)

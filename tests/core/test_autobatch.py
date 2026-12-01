@@ -14,9 +14,30 @@ from expex import Key, ShapeError, f32, fn
 from expex import batching
 
 
+@expex.module
+class Norm[D]:
+    scale: f32[D] = 1.0
+
+    def __call__(self, x: f32[D]) -> f32[D]:
+        return (x - x.mean()) * self.scale
+
+
+@expex.module
+class Block[D]:
+    norm: Norm[D]
+    w: f32[D, D] = jax.nn.initializers.normal(0.1)
+
+    def __call__[T](self, h: f32[T, D]) -> f32[T, D]:
+        return self.norm(h) @ self.w  # Norm is per token: mapped over T
+
+
 @fn
 def add[D](x: f32[D], y: f32[D]) -> f32[D]:
     return x + y
+
+
+def model(D=4):
+    return Block(norm=Norm(scale=jnp.linspace(0.5, 1.5, D)), w=jr.normal(jr.key(0), (D, D)) * 0.1)
 
 
 # ------------------------------------------------------------------ mapping
@@ -28,6 +49,29 @@ def test_function_maps_like_vectorize():
     assert jnp.array_equal(add(x, y), x + y)
     assert add(jnp.ones((2, 1, 3)), jnp.ones((4, 3))).shape == (2, 4, 3)  # batch axes broadcast
     assert add(jnp.ones((2, 5, 3)), jnp.ones((2, 5, 3))).shape == (2, 5, 3)
+
+
+def test_method_on_a_sequence():
+    m = model()
+    h = jr.normal(jr.key(1), (6, 4))
+    assert m(h).shape == (6, 4)
+    assert jnp.allclose(m(h), m.norm.vectorize(h) @ m.w)
+    assert m.norm(jnp.ones((2, 6, 4))).shape == (2, 6, 4)
+
+
+def test_under_jit_grad_and_vmap():
+    m, h = model(), jr.normal(jr.key(1), (6, 4))
+    eager = m(h)
+    assert jnp.allclose(jax.jit(lambda m, h: m(h))(m, h), eager, atol=1e-6)
+    assert jnp.allclose(jax.jit(lambda h: m.norm(h))(h), m.norm.vectorize(h))
+    g = jax.grad(lambda h: m(h).sum())(h)
+    assert g.shape == (6, 4) and jnp.isfinite(g).all()
+    assert jax.vmap(m)(jnp.stack([h, 2 * h])).shape == (2, 6, 4)
+    assert jax.vmap(lambda h: m.norm(h))(jnp.ones((3, 6, 4))).shape == (3, 6, 4)  # mapped inside a vmap
+
+
+def test_prover_proves_a_call_on_a_batch():
+    assert expex.prove(Block.__call__).status == "proved"
 
 
 def test_inconsistent_extra_axes_are_named():
@@ -43,6 +87,22 @@ def test_inconsistent_extra_axes_are_named():
     )
 
 
+def test_core_mismatch_is_still_an_error():
+    m = model()
+    with pytest.raises(ShapeError) as e:
+        m.norm(jnp.ones((3, 5)))
+    text = str(e.value)
+    assert text.startswith(
+        "Norm.__call__(): argument `x` does not match its annotation, even with the extra leading axes mapped over.\n\n"
+        "    declared  x: f32[D]\n"
+        "    received     f32[5]  (one element)\n\n"
+        "    D is 4 (from `self.scale: f32[4]`), but axis 0 of `x` is 5.\n\n"
+        "    Extra leading axes are mapped over automatically: `x: f32[3, 5]` is a batch [3] of f32[D].\n"
+    ), text
+    with pytest.raises(ShapeError, match="even with the extra leading axes mapped over"):
+        jax.jit(lambda h: m.norm(h))(jnp.ones((3, 5)))
+
+
 def test_dtype_mismatch_is_not_mapped():
     with pytest.raises(ShapeError, match="expected dtype f32, got i32"):
         add(jnp.ones((5, 3), jnp.int32), jnp.ones(3))
@@ -56,6 +116,21 @@ def test_variadic_annotations_are_not_mapped():
     assert shift(jnp.ones((2, 3)), jnp.ones(3)).shape == (2, 3)  # the variadic takes any axes
     out = shift(jnp.ones((7, 3)), jnp.ones((2, 3)))  # `b` mapped, `x` passed whole to each element
     assert out.shape == (2, 7, 3)
+
+
+def test_self_is_not_mapped():
+    stacked = Norm(jnp.ones((5, 4)))  # five models: mapping over them must be asked for
+    with pytest.raises(ShapeError, match=r"(?s)declared  self.scale: f32\[D\].*Hint: `self.scale` has 1 extra leading axis"):
+        stacked(jnp.ones(4))
+    assert stacked.vectorize(jnp.ones((5, 4))).shape == (5, 4)  # .vectorize maps over self too
+
+
+def test_struct_arguments_are_mapped():
+    @fn
+    def apply[D](n: Norm[D], x: f32[D]) -> f32[D]:
+        return n(x)
+
+    assert apply(Norm(jnp.ones((5, 4))), jnp.ones(4)).shape == (5, 4)
 
 
 # ------------------------------------------------------------------ options
@@ -87,6 +162,7 @@ def test_opt_out_per_function_and_globally():
 def test_unchecked_calls_still_map():
     with expex.config(checked=False):
         assert add(jnp.ones((2, 3)), jnp.ones(3)).shape == (2, 3)
+        assert jnp.allclose(model()(jnp.ones((6, 4))), model()(jnp.ones((6, 4))))
 
 
 def test_happy_path_does_not_batch(monkeypatch):
@@ -96,6 +172,7 @@ def test_happy_path_does_not_batch(monkeypatch):
     monkeypatch.setattr(batching, "vectorize", fail)
     monkeypatch.setattr(batching, "extra_axes", fail)
     assert add(jnp.ones(3), jnp.ones(3)).shape == (3,)
+    assert model().norm(jnp.ones(4)).shape == (4,)
 
 
 # ------------------------------------------------------------------ random
@@ -174,3 +251,13 @@ def test_compiled_calls_fall_back_when_jit_cannot_trace():
         assert jnp.array_equal(scaled(x, jnp.float32(2.0)), 2 * x)
 
     assert batching._Compiled.of(scaled, auto=True).off  # never tried again
+
+
+def test_compiled_struct_method():
+    m = model()
+    h = jr.normal(jr.key(1), (16, 6, 4))
+    first = m.vectorize(h)
+    for _ in range(3):
+        assert jnp.allclose(m.vectorize(h), first, atol=1e-6)
+    m2 = m.replace(w=2 * m.w)  # new weights, same shapes: the compiled call takes them
+    assert jnp.allclose(m2.vectorize(h), 2 * first, atol=1e-5)

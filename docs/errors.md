@@ -56,6 +56,17 @@ from expex import f32, i32, Static
 | [EX222](#ex222) | The key in scope was set outside jit/vmap/grad |
 | [EX223](#ex223) | A random function under `jax.vmap` shares one key |
 
+**3xx · Modules**
+
+| Code | Error |
+|---|---|
+| [EX301](#ex301) | A size is missing when building a module |
+| [EX302](#ex302) | A field is missing |
+| [EX303](#ex303) | Unknown or misplaced constructor arguments |
+| [EX304](#ex304) | A field cannot be built from its annotation |
+| [EX305](#ex305) | The module does not match its annotations |
+| [EX306](#ex306) | A struct or module is declared or used wrongly |
+
 **4xx · Sizes and annotations**
 
 | Code | Error |
@@ -828,6 +839,174 @@ EX223 drop() is being mapped with jax.vmap, but its random key is shared by the 
 mapped over), which gives each element its own key; or split a key yourself and
 map over the keys too: `jax.vmap(drop)(xs, key=jr.split(key, 4))`.
 
+## 3xx · Modules
+
+<a id="ex301"></a>
+
+### EX301 · A size is missing when building a module
+
+A module is built from a key (`Linear(key, ...)`, `expex.build`) but a size its
+annotations use is not given and cannot be found from anything else.
+
+```python
+@expex.module
+class Linear[I, O]:
+    w: f32[I, O] = jax.nn.initializers.normal()
+    b: f32[O] = 0.0
+
+try:
+    Linear(jr.key(0), I=3)
+except TypeError as e:
+    print(e.code, e)
+```
+
+```
+EX301 Linear(key, ...) needs O: the size of `w` (f32[I, O]). Pass it by name, e.g. Linear(key, O=64, ...).
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex301
+```
+
+**Fix.** Pass the size by name: `Linear(jr.key(0), I=3, O=4)`.
+
+<a id="ex302"></a>
+
+### EX302 · A field is missing
+
+A field has no value: it has no default and was not passed, a list of modules
+was given no length, or a hand-written `__init__` did not set it.
+
+```python
+@expex.module
+class Layer[D]:
+    w: f32[D, D] = jax.nn.initializers.normal()
+
+@expex.module
+class Tower[D]:
+    layers: list[Layer[D]]
+
+try:
+    Tower(jr.key(0), D=4)
+except TypeError as e:
+    print(e.code, e)
+```
+
+```
+EX302 Tower(key, ...) needs layers: the length of the list `layers` of Layer[D]. Pass it by name, e.g. Tower(key, layers=4, ...).
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex302
+```
+
+**Fix.** Pass the field by name; for a list of modules, its length: `Tower(jr.key(0), D=4, layers=3)`.
+
+<a id="ex303"></a>
+
+### EX303 · Unknown or misplaced constructor arguments
+
+A constructor got arguments it does not take: a keyword that is neither a size
+nor a field, a field given twice, sizes passed without a key, or a key that is
+not a PRNG key.
+
+```python
+@expex.module
+class Bias[D]:
+    b: f32[D] = 0.0
+
+try:
+    expex.build(Bias, jr.key(0), D=3, scale=2.0)
+except TypeError as e:
+    print(e.code, e)
+```
+
+```
+EX303 expex.build(Bias, key, ...) got scale=...: not a size (D) or a field (b) of Bias or of the modules in it.
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex303
+```
+
+**Fix.** The message lists the sizes and fields the class takes. Sizes and the fields of
+nested modules are taken only when building from a key: `Bias(jr.key(0), D=3)`;
+given values, pass the fields: `Bias(jnp.zeros(3))`. (A keyword the generated
+constructor has no parameter for at all, `Bias(jr.key(0), D=3, scale=2.0)`, is
+Python's own `TypeError`, without a code.)
+
+<a id="ex304"></a>
+
+### EX304 · A field cannot be built from its annotation
+
+Building from a key needs every array field to have an initializer, and this one
+has none.
+
+```python
+@expex.module
+class Embed[V, D]:
+    table: f32[V, D]
+    scale: f32[D] = 1.0
+
+try:
+    Embed(jr.key(0), V=10, D=4)
+except TypeError as e:
+    print(e.code, e)
+```
+
+```
+EX304 Embed(key, ...) cannot build `table`: f32[V, D] has no initializer. Give the field a default (a JAX initializer such as jax.nn.initializers.normal(), or a number), or pass it by name, e.g. Embed(key, table=..., ...).
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex304
+```
+
+**Fix.** Give the field a default (a JAX initializer such as
+`jax.nn.initializers.normal()`, or a number), or pass its value by name:
+`Embed(jr.key(0), V=10, D=4, table=...)`.
+
+<a id="ex305"></a>
+
+### EX305 · The module does not match its annotations
+
+A module is built from a key with a field given that does not match its
+annotation, or a hand-written `__init__` sets arrays that do not match. (Built
+from values, `Affine(w, b)`, a module is checked when it is passed to an
+`@expex.fn`.)
+
+```python
+@expex.module
+class Affine[D]:
+    w: f32[D, D] = jax.nn.initializers.normal()
+    b: f32[D] = 0.0
+
+try:
+    Affine(jr.key(0), D=3, b=jnp.ones(4))
+except expex.ShapeError as e:
+    print(e.code, e)
+```
+
+```
+EX305 Affine(key, ...): `b` is f32[4], but is declared f32[D].
+
+    D is 3 (from D=3 passed to Affine(key, ...)), but axis 0 of `b` is 4.
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex305
+```
+
+**Fix.** Pass arrays of the declared shapes: here `b` must be `f32[3]`, since `D = 3`.
+
+<a id="ex306"></a>
+
+### EX306 · A struct or module is declared or used wrongly
+
+`@expex.struct` or `@expex.module` is used in a way it does not support: an option it does not
+take, a method under `@jax.jit` but not checked, or a class that is not a
+struct given to `expex.build`.
+
+```python
+try:
+    expex.build(dict, jr.key(0))
+except TypeError as e:
+    print(e.code, e)
+```
+
+```
+EX306 expex.build: 'dict' is not an @expex.module class.
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex306
+```
+
+**Fix.** Decorate the class with `@expex.module`; put `@expex.fn` under `@jax.jit` on a
+method; write invariants as an `assert` at the top of a method.
+
 ## 4xx · Sizes and annotations
 
 <a id="ex401"></a>
@@ -835,7 +1014,8 @@ map over the keys too: `jax.vmap(drop)(xs, key=jr.split(key, 4))`.
 ### EX401 · A malformed annotation
 
 An annotation cannot be read: a dimension that is not a size (a string, a float),
-or two variadics in one shape.
+two variadics in one shape, the wrong number of sizes for
+a module.
 
 ```python
 try:
@@ -918,7 +1098,7 @@ literals.
 A type parameter with a default or a bound is a fixed size: `R = 6`,
 `R = Literal[6]` or `R: Literal[6]` fix `R` at 6. Any other default or bound
 (`R = "x"`, `R = 6.0`, `R: int`, `R = Literal[6, 7]`, a bound and a default that
-disagree) is an error when the function is defined. So is
+disagree) is an error when the function or struct is defined. So is
 `f32[R:6]`, the way fixed sizes used to be declared.
 
 ```python
@@ -1261,7 +1441,7 @@ EX704 example.pool: error
 ### EX705 · A tool was given something it cannot inspect
 
 A tool (`expex.prove`) is given something it cannot inspect: not an
-`@expex.fn`, or a function without source.
+`@expex.fn`, not a struct, or a function without source.
 
 ```python
 try:

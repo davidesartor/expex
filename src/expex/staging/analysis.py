@@ -235,10 +235,7 @@ def is_rewritable(m: ast.AST) -> bool:
         return any(isinstance(t, ast.Subscript) for t in m.targets)  # del x[i]
     if isinstance(m, (ast.Assign, ast.AugAssign)):
         targets = m.targets if isinstance(m, ast.Assign) else [m.target]
-        return any(
-            isinstance(t, (ast.Subscript, ast.Attribute)) and isinstance(t.value, ast.Name)
-            for t in targets
-        )
+        return any(isinstance(t, (ast.Subscript, ast.Attribute)) for t in targets)  # x[i], x.a, x.a[i].b
     if isinstance(m, ast.ListComp):  # [f(x) for x in xs if x > 0]
         return any(g.ifs for g in m.generators)
     if isinstance(m, ast.Subscript):  # x[x > 0], x[~mask], x[a & b]

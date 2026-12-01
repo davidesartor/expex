@@ -1,6 +1,6 @@
 # Keys and compiling
 
-[Contents](README.md)
+[← Modules](modules.md) · [Contents](README.md)
 
 ## Random keys
 

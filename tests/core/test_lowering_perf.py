@@ -7,6 +7,8 @@ gradients then contract over one axis, and XLA:CPU does not transpose whole
 activations to compute them (about twice the time of the flattened dot).
 """
 
+import re
+
 import jax
 import jax.extend.core
 import jax.numpy as jnp
@@ -17,6 +19,26 @@ import expex
 from expex import f32, fn
 
 
+@expex.module
+class Dense[I, O]:
+    kernel: f32[I, O] = jax.nn.initializers.glorot_uniform()
+    bias: f32[O] = 0.0
+
+    def __call__(self, x: f32[I]) -> f32[O]:
+        return jax.nn.relu(x @ self.kernel + self.bias)
+
+
+@fn
+def per_ray[T](d: Dense, points: f32[T, 16]) -> f32:
+    return d(d(points)).sum()  # per point: mapped over the T points
+
+
+def plain(d: Dense, x: jax.Array) -> jax.Array:
+    flat = x.reshape(-1, 16)
+    return jax.nn.relu(jax.nn.relu(flat @ d.kernel + d.bias) @ d.kernel + d.bias).sum()
+
+
+D = Dense(jr.key(0), I=16, O=16)
 X = jr.normal(jr.key(1), (6, 5, 16))  # 6 rays of 5 points
 
 
@@ -38,6 +60,34 @@ def dots(f, *args) -> list:
 
     walk(jaxpr.jaxpr)
     return out
+
+
+def compiled_ops(f, *args) -> list[str]:
+    """The ops of the optimized XLA program, with their result types."""
+    text = jax.jit(f).lower(*args).compile().as_text()
+    return re.findall(r"= (\S+) (transpose|dot)\(", text)
+
+
+def test_nested_mapped_calls_give_dots_with_one_free_axis():
+    grad = jax.grad(lambda d, x: per_ray(d, x).sum())
+    for lhs, rhs, ((lc, rc), (lb, rb)) in dots(grad, D, X):
+        assert not lb and not rb
+        assert len(lhs) == 2 and len(rhs) == 2, (lhs, rhs)  # [rays * points, 16], never [rays, points, 16]
+    np.testing.assert_allclose(grad(D, X).kernel, jax.grad(plain)(D, X).kernel, rtol=1e-5)
+
+
+def test_nested_mapped_gradient_has_no_transposes():
+    ops = compiled_ops(jax.grad(lambda d, x: per_ray(d, x).sum()), D, X)
+    assert [t for t, op in ops if op == "transpose"] == []
+    assert [t for t, op in ops if op == "dot"]  # the dots are there, on [30, 16]
+
+
+def test_one_call_with_two_extra_axes_maps_over_one():
+    out = D(X)
+    assert out.shape == (6, 5, 16)
+    np.testing.assert_array_equal(out, jax.nn.relu(X @ D.kernel + D.bias))
+    assert [(lhs, rhs) for lhs, rhs, _ in dots(lambda x: D(x), X)] == [((30, 16), (16, 16))]
+    np.testing.assert_array_equal(D.vectorize(X), out)
 
 
 def test_two_extra_axes_with_a_key_per_element():
@@ -92,14 +142,75 @@ def test_plain_vmap_outside_expex_keeps_jax_rule():
     # (`x @ w` is a jitted jnp function, whose batched form JAX caches: it may be the one built in a mapped call)
 
 
-# ------------------------------------------------------------------- loops
+# ------------------------------------------------- loops over identical layers
+
+
+@expex.module
+class Block[W]:
+    w: f32[W, W] = jax.nn.initializers.normal(0.3)
+
+    def __call__(self, x: f32[W]) -> f32[W]:
+        return x + jnp.tanh(x @ self.w)
+
+
+@expex.module
+class Stack[W]:
+    blocks: list[Block[W]]
+
+    def __call__(self, x: f32[W]) -> f32[W]:
+        for block in self.blocks:  # identical layers: traced once, as one lax.scan
+            x = block(x)
+        return x
 
 
 def scans(f, *args) -> list[dict]:
     return [e.params for e in jax.make_jaxpr(f)(*args).jaxpr.eqns if e.primitive.name == "scan"]
 
 
-def test_loops_over_arrays_stay_rolled():
+def hlo(f, *args) -> str:
+    return jax.jit(f).lower(*args).compile().as_text()
+
+
+def test_short_list_of_layers_is_one_scan_unrolled_when_compiled():
+    model, x = Stack(jr.key(0), W=8, blocks=4), jr.normal(jr.key(1), (8,))
+    (params,) = scans(lambda m, x: m(x), model, x)
+    assert params["length"] == 4 and params["unroll"] == 4  # traced once, unrolled by XLA
+    grad = jax.grad(lambda m, x: m(x).sum())
+    text = hlo(grad, model, x)
+    assert " while(" not in text and "dynamic-update-slice" not in text  # no activations stacked in a loop
+    assert "unrolled when compiled (4 identical layers)" in next(iter(Stack.__call__.flow.values()))
+
+    def plain(m, x):
+        for b in m.blocks:
+            x = x + jnp.tanh(x @ b.w)
+        return x
+
+    np.testing.assert_allclose(model(x), plain(model, x), rtol=1e-6)
+    g, ref = grad(model, x), jax.grad(lambda m, x: plain(m, x).sum())(model, x)
+    for a, b in zip(jax.tree.leaves(g), jax.tree.leaves(ref)):
+        np.testing.assert_allclose(a, b, rtol=1e-5, atol=1e-6)
+
+
+def test_stacks_of_up_to_32_layers_unroll_by_default(monkeypatch):
+    # benchmarks/results/compile-cpu-2026-11-23.md (as of commit 2891a76): with the barrier between layers,
+    # unrolled gradients compile and run faster than the rolled loop from 2 to 64 layers.
+    monkeypatch.delenv("EXPEX_UNROLL_LAYERS", raising=False)
+    assert expex.function.Config().unroll_layers == 32
+    x = jr.normal(jr.key(1), (8,))
+    with expex.config(unroll_layers=32):
+        (params,) = scans(lambda m, x: m(x), Stack(jr.key(0), W=8, blocks=32), x)
+        assert params["unroll"] == 32
+        (params,) = scans(lambda m, x: m(x), Stack(jr.key(0), W=8, blocks=33), x)
+        assert params["unroll"] == 1
+
+
+def test_long_lists_and_other_loops_stay_rolled():
+    model, x = Stack(jr.key(0), W=8, blocks=4), jr.normal(jr.key(1), (8,))
+    with expex.config(unroll_layers=3):
+        (params,) = scans(lambda m, x: m(x), model, x)
+        assert params["unroll"] == 1
+        assert " while(" in hlo(lambda m, x: m(x), model, x)
+
     @fn
     def cumulative[T](xs: f32[T]) -> f32:
         total = jnp.float32(0.0)

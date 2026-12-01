@@ -16,7 +16,7 @@ import numpy as np
 from . import keys
 from .annotations.errors import coded
 from .annotations.spec import StaticSpec
-from .function import REGISTRY, Fn, P, Param, R, config, unwrap
+from .function import REGISTRY, BoundCompiled, Fn, P, Param, R, config, unwrap
 
 
 @overload
@@ -234,6 +234,15 @@ class _Flow(Mapping[int, str]):
         return repr(self.g.flow)
 
 
+class CompiledMethod:
+    """A compiled method of a struct: ``model.step(...)`` and ``model.step.vectorize(...)`` bound alike."""
+
+    def __init__(self, compiled: Any):
+        self.compiled = self.__wrapped__ = compiled
+        self.__doc__ = compiled.__doc__
+
+    def __get__(self, obj: Any, cls: Any = None) -> Any:
+        return self.compiled if obj is None else BoundCompiled(self.compiled, obj)
 
 
 def static_argnames(g: Any) -> list[str]:

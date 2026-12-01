@@ -35,7 +35,7 @@ INTERNAL = {
 }
 
 # Raised by code whose feature is not released yet: no section until it is.
-LATER = {'EX302', 'EX706'}
+LATER = {'EX706'}
 DOCUMENTED = [c for c in CODES if c not in LATER]
 
 

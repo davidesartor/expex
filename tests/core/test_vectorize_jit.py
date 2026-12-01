@@ -160,6 +160,19 @@ def test_fn_options():
         fn(remat="sometimes")(lambda x: x)
 
 
+def test_options_on_struct_methods():
+    @expex.module
+    class Lin[I, O]:
+        w: f32[O, I]
+
+        @fn(jit=True, vectorize=True)
+        def __call__(self, x: f32[I]) -> f32[O]:
+            return self.w @ x
+
+    assert Lin(jnp.ones((2, 3)))(jnp.ones((5, 3))).shape == (5, 2)
+    assert expex.prove(Lin.__call__).ok
+
+
 def test_print_works_under_jit(capfd):
     @fn(jit=True)
     def show[N](x: f32[N]) -> f32[N]:
@@ -290,6 +303,22 @@ def test_tx_jit_gives_random_functions_a_fresh_key():
 
     assert not jnp.allclose(noise(jnp.zeros(2)), noise(jnp.zeros(2)))
     assert jnp.allclose(noise(jnp.zeros(2), key=jr.key(0)), noise(jnp.zeros(2), key=jr.key(0)))
+
+
+def test_tx_jit_on_struct_methods():
+    @expex.module
+    class Lin[I, O]:
+        w: f32[O, I]
+
+        @expex.fn(jit=True)
+        def __call__(self, x: f32[I], scale: int = 1) -> f32[O]:
+            return self.w @ x * scale
+
+    m = Lin(jnp.ones((2, 3)))
+    assert m(jnp.ones(3), 2).tolist() == [6.0, 6.0]
+    with pytest.raises(ShapeError):
+        m(jnp.ones(4))
+    assert expex.prove(Lin.__call__).ok
 
 
 def test_donate_auto_donates_what_the_call_site_reassigns():

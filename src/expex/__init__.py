@@ -31,6 +31,8 @@ from .annotations.types import (
 from .decorators import fn, random, remat
 from .function import Fn, compile_cache, config
 from .keys import key, rng, seed
+from .masking import mask
+from .modules import ConfigWarning, build, module, struct
 from .staging.axes import einsum, rearrange
 from .staging.flow import Padded, bounded
 from .staging.loops import rows, stack
@@ -39,7 +41,8 @@ from . import tools  # isort: skip
 
 __all__ = [
     # decorate
-    "fn", "random", "remat", "prove",
+    "fn", "random", "remat", "struct", "module", "build", "prove",
+    "mask",
     # annotate
     "f16", "f32", "f64", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "c64", "c128",
     "Arr", "Bool", "Int", "UInt", "Float", "Complex", "Inexact", "Num",
@@ -49,7 +52,7 @@ __all__ = [
     # tools
     "tools", "config", "compile_cache",
     # types and errors
-    "Fn", "Report", "ShapeError", "StageError",
+    "Fn", "Report", "ShapeError", "StageError", "ConfigWarning",
 ]  # fmt: skip
 
 __version__ = "0.1.0"

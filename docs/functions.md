@@ -1,6 +1,6 @@
 # Functions
 
-[Contents](README.md)
+[Contents](README.md) · [Modules →](modules.md)
 
 The pages build on each other: these imports, and what earlier pages define.
 
@@ -156,7 +156,9 @@ ShapeError: drop(): argument `board` does not match its annotation.
 
 The prover treats `Rows` as the constant 6. Type checkers do not know the decorator's names, so
 they flag `Rows` as undefined; a type parameter with a default fixes a size
-too, in a form they accept (`def drop[B, Rows = Literal[6]]`). Python wants parameters with defaults last; a fixed size written as
+too, in a form they accept (`def drop[B, Rows = Literal[6]]`). A class's fixed sizes (`class Board[Rows = 6, Cols = 7]`)
+are fixed in its fields and its methods; building one from a key takes only its
+other sizes. Python wants parameters with defaults last; a fixed size written as
 a bound, `Rows: Literal[6]`, can go anywhere.
 
 Type checkers want a default to be a type, so they flag the `def` line of
@@ -396,7 +398,9 @@ ShapeError: normalize(): argument `scale` does not match its annotation, even wi
 - Only an argument whose annotation has a fixed number of axes is mapped over;
   one annotated with a variadic (`f32[*B, D]`) is passed whole. Extra axes
   that do not broadcast against each other are an error that lists them.
-- `f.vectorize(...)` maps explicitly.
+- `self` is never mapped over: a struct holding a stack of weights, called
+  directly, is an error. `model.vectorize(x)` and `f.vectorize(...)` say it
+  explicitly, and map over `self` too.
 - Each element of a random function gets its own key, and so does each
   element when a single `key: Key` argument is passed.
 - It works the same under `jax.jit`, `jax.grad` and `jax.vmap`, and the
@@ -463,4 +467,4 @@ def example[*Batch, H, W, Rows = 6, Cols = 7](   # Rows, Cols: sizes fixed at 6 
 
 ---
 
-[Contents](README.md)
+[Contents](README.md) · [Modules →](modules.md)
