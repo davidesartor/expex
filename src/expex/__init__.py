@@ -58,4 +58,4 @@ __all__ = [
     "Fn", "Report", "ShapeError", "StageError", "ConfigWarning",
 ]  # fmt: skip
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

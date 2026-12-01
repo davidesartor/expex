@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.2.0 · Batching, compiling and models
+
+- A typed call given extra leading axes maps over them, so a layer written for one
+  token takes a sequence and a model written for one example takes a batch;
+  `vectorize=False` (or `expex.config.vectorize = False`) opts out.
+- `f.vectorize(...)` maps explicitly; eager mapped calls are compiled from their
+  second call; batch axes of mapped matmuls are merged so XLA sees one dot.
+- An `@expex.fn` is compiled on its first call (`expex.config.jit`), with the static
+  arguments read from the signature; `jit=`, `remat=`, `donate="auto"` and
+  `expex.compile_cache(path)`.
+- A compiled call costs what `jax.jit` costs: 4.9 µs against 4.8 µs for a small jitted
+  call, 5.3 µs against 5.1 µs for a jitted method; an eager typed call adds 4.6 µs of
+  checks; `donate="auto"` adds 1.1 µs per step.
+- Sizes fixed by the decorator: `@expex.fn(Rows=6)`.
+- `@expex.struct` classes are typed, immutable records: pytrees whose methods are typed
+  calls. `@expex.module` adds parameters to a struct: modules build from
+  their annotations (`Stack(key, D=64, blocks=12)`), from a config
+  (`Stack(key, cfg)`), or from values; `model.sizes` reads the sizes back. An int
+  field annotated with a size is that size (`heads: H = 8`).
+- A loop over a list of identical layers is one `lax.scan` (unrolled for XLA up to
+  `expex.config.unroll_layers`, 32 by default, with a barrier between layers, which
+  keeps compile time linear in the depth).
+- Inside `@expex.fn`, `model.blocks[5].w = v` (any path of fields, elements and indices,
+  also `+=`, `*=`, ...) gives a new model with that part changed. A method that assigns
+  into `self` changes the model for its caller: inside `@expex.fn`, `y = cell(x)`
+  rebinds `cell` (also `self.cell(x)`, `net.blocks[i](x)`, in loops and branches);
+  a plain-Python caller gets the new model in front of the result
+  (`cell, y = cell(x)`). An update nothing reads again is an error (EX214).
+- Mixed precision: `@expex.fn(compute_dtype=jnp.bfloat16)`,
+  `@expex.module(compute_dtype=...)`; `expex.eps`, `expex.tiny`, `expex.huge` follow
+  the dtype they meet.
+- `expex.save` / `expex.load` (checked on load, onto a mesh too), `expex.tools.diff`.
+- `expex.shard(f, mesh, B="data", D="model")` with shardings from axis names.
+
 ## 0.1.0 · The language core
 
 The first release. expex is a thin layer over JAX: arrays are annotated with their
