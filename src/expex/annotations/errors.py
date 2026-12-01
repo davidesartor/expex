@@ -59,6 +59,7 @@ CODES = {
     "EX801": "An invalid decorator option",
     "EX802": "`@expex.random` above `@jax.jit`",
     "EX803": "`expex.config` has no such setting",
+    "EX804": "`eps` / `tiny` / `huge` on a non-float array",
 }
 
 _SEE = re.compile(r"\n[ \t]*see \S+#ex\d{3}$", re.M)

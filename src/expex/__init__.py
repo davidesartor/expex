@@ -28,6 +28,7 @@ from .annotations.types import (
     u32,
     u64,
 )  # fmt: skip
+from .consts import eps, huge, tiny
 from .decorators import fn, random, remat
 from .function import Fn, compile_cache, config
 from .keys import key, rng, seed
@@ -42,7 +43,7 @@ from . import tools  # isort: skip
 __all__ = [
     # decorate
     "fn", "random", "remat", "struct", "module", "build", "prove",
-    "mask",
+    "mask", "eps", "tiny", "huge",
     # annotate
     "f16", "f32", "f64", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "c64", "c128",
     "Arr", "Bool", "Int", "UInt", "Float", "Complex", "Inexact", "Num",

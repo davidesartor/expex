@@ -72,6 +72,13 @@ class Spec:
         return self
 
 
+def _computing(dtype: Any, declared: DType) -> bool:
+    """After a failed dtype check: inside a mixed-precision body, its compute dtype passes for a float one."""
+    from ..precision import accepts
+
+    return accepts(dtype, declared)
+
+
 def _dims_names(dims: tuple[Any, ...], into: set[str]) -> None:
     for d in dims:
         if isinstance(d, DName):
@@ -126,7 +133,7 @@ class ArraySpec(Spec):
                 # a NumPy array is judged by the dtype JAX will give it
                 isinstance(value, (np.ndarray, np.generic))
                 and self.dtype.accepts(jax.dtypes.canonicalize_dtype(dtype))
-            ):
+            ) and not _computing(dtype, self.dtype):
                 raise Mismatch(
                     path, self, value,
                     f"expected dtype {self.dtype.name}, got {short_dtype(dtype)}.",

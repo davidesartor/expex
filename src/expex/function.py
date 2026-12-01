@@ -68,6 +68,9 @@ class Config:
         #: Outside ``jax.jit``, run a mapped call (``f.vectorize``, or mapped
         #: automatically) compiled from its second call with the same shapes on.
         self.compile_vectorized: bool = os.environ.get("EXPEX_COMPILE_VECTORIZED", "1") not in ("0", "false", "")
+        #: Mixed precision for every ``@fn`` without a setting of its own (``jnp.bfloat16``,
+        #: or a name): float inputs cast to it, float results back to their declared dtype.
+        self.compute_dtype: Any = os.environ.get("EXPEX_COMPUTE_DTYPE") or None
         #: Compile every ``@fn`` call made outside a trace (``@expex.fn(jit=False)``
         #: opts one function out). Off: calls run eagerly, op by op.
         self.jit: bool = os.environ.get("EXPEX_JIT", "1") not in ("0", "false", "")
@@ -235,6 +238,9 @@ def _annotations(raw: Callable[..., Any], localns: dict[str, Any], fast: bool = 
 
 class Fn(Generic[P, R]):
     """A function whose shape annotations are checked, provable and usable."""
+
+    #: ``@expex.fn(compute_dtype=...)``: the dtype the body computes in (see ``precision.py``).
+    compute_dtype: Any = None
 
     def __init__(
         self,
@@ -556,6 +562,10 @@ class Fn(Generic[P, R]):
         key: Any = None,
     ) -> Any:
         __tracebackhide__ = True
+        if config.compute_dtype is not None and self.compute_dtype is None:  # mixed precision, globally
+            from .precision import under_config
+
+            self = under_config(self)
         try:
             if self.random:
                 if key is None and "key" in self.params:

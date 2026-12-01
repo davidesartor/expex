@@ -118,7 +118,7 @@ ys = model(jnp.ones((8, 64)))  # extra leading axes are mapped over
 | plain `if`, `while`, `for` | on traced values, become `lax.cond`, `lax.while_loop`, `lax.scan` | [Functions](docs/functions.md#plain-python-on-traced-values) |
 | `expex.prove(f)`, `pytest --expex pkg` | shapes proved for every size, also in CI | [Functions](docs/functions.md#proofs-without-data) |
 | `model.blocks[5].w = v` in an `@fn` | a copy with one part changed, checked against its annotation | [Modules](docs/modules.md#changing-part-of-a-model) |
-| `@expex.fn(jit=, random=, remat=, donate="auto")` | compile, implicit keys, remat, buffer donation | [Compiling](docs/compiling.md) |
+| `@expex.fn(jit=, random=, remat=, donate="auto", compute_dtype=jnp.bfloat16)` | compile, implicit keys, remat, buffer donation, mixed precision | [Compiling](docs/compiling.md) |
 
 ## More
 

@@ -1,5 +1,6 @@
 """``@expex.struct``: a typed, immutable record; ``@expex.module``: one built from a key, with parameters."""
 
+import copy
 import dataclasses
 import functools
 import inspect
@@ -19,6 +20,7 @@ from .annotations.spec import (
     ArraySpec, DictSpec, KeySpec, NoneSpec, SeqSpec, SizeSpec, Spec, StaticSpec, StructSpec, TupleSpec,
     UnionSpec, _class_annotations, join, parse, parse_owner, rebuild, static_type,
 )  # fmt: skip
+from . import precision
 from .decorators import CompiledMethod, fn
 from .function import Fn, unwrap
 
@@ -30,21 +32,21 @@ _SKIP = {"__init__", "__post_init__", "__repr__", "__eq__", "__hash__", "__init_
 @dataclass_transform(frozen_default=True)
 def struct(cls: T, /) -> T:
     """A typed, immutable record that JAX can trace: fields are given, methods are checked."""
-    return _decorate(False, sym.caller_locals())(cls)
+    return _decorate(None, False, sym.caller_locals())(cls)
 
 
 @overload
 def module(cls: T, /) -> T: ...
 @overload
-def module() -> Callable[[T], T]: ...
+def module(*, compute_dtype: Any = None) -> Callable[[T], T]: ...
 @dataclass_transform(frozen_default=True)
-def module(cls: Any = None, /) -> Any:
+def module(cls: Any = None, /, *, compute_dtype: Any = None) -> Any:
     """A struct with parameters: ``Cls(key, D=64)`` builds its arrays from their annotations."""
-    build = _decorate(True, sym.caller_locals())
+    build = _decorate(precision.dtype_of(compute_dtype, "compute_dtype"), True, sym.caller_locals())
     return build(cls) if cls is not None else build
 
 
-def _decorate(is_module: bool, localns: dict[str, Any]) -> Callable[[Any], Any]:
+def _decorate(compute: Any, is_module: bool, localns: dict[str, Any]) -> Callable[[Any], Any]:
     def build(original: Any) -> Any:
         cls: Any = original
         sym.fixed_params(cls)  # class Board[Rows = 6]: a default or bound that is not a size raises here
@@ -76,6 +78,8 @@ def _decorate(is_module: bool, localns: dict[str, Any]) -> Callable[[Any], Any]:
             inner = unwrap(value)
             if inner is not value and isinstance(inner, Fn):  # e.g. @jax.jit over @expex.fn
                 inner.__set_name__(cls, name)
+                if compute is not None and inner.compute_dtype is None:
+                    precision.install(inner, compute)
                 if hasattr(value, "vectorize") and wrapper is None:  # a compiled Fn: bind .vectorize too
                     setattr(cls, name, CompiledMethod(value))
                 continue
@@ -88,7 +92,11 @@ def _decorate(is_module: bool, localns: dict[str, Any]) -> Callable[[Any], Any]:
                 continue
             method = value if isinstance(value, Fn) else fn(value)
             method.__set_name__(cls, name)
+            if compute is not None and method.compute_dtype is None:
+                precision.install(method, compute)
             setattr(cls, name, wrapper(method) if wrapper else method)
+        if compute is not None:
+            _inherit_compute(cls, compute)
 
         if is_module and isinstance(unwrap(getattr(cls, "__call__", None)), Fn) and "vectorize" not in vars(cls):
 
@@ -109,12 +117,32 @@ def _decorate(is_module: bool, localns: dict[str, Any]) -> Callable[[Any], Any]:
             cls.sizes = _SIZES
         cls.__expex_struct__ = True
         cls.__expex_module__ = is_module
+        cls.__expex_compute__ = compute
         cls.__expex_where__ = _invariants(cls)
         if is_module and not custom_init and not getattr(vars(cls).get("__init__"), "__expex_generated__", False):
             _constructor(cls)  # last: it reads the annotations of the finished class
         return cls
 
     return build
+
+
+def _inherit_compute(cls: Any, compute: Any) -> None:
+    """``@expex.module(compute_dtype=...)`` on a subclass: its inherited methods compute in it too."""
+    for base in cls.__mro__[1:]:
+        if not getattr(base, "__expex_struct__", False):
+            continue
+        for name, value in vars(base).items():
+            if name in vars(cls) or name in _SKIP or (name.startswith("__") and name != "__call__"):
+                continue
+            wrapper = type(value) if isinstance(value, (staticmethod, classmethod)) else None
+            method = value.__func__ if wrapper else value
+            if not isinstance(method, Fn) or method.compute_dtype is not None:
+                continue
+            if method._lazy:
+                method._resolve_owner()
+            own = copy.copy(method)
+            precision.install(own, compute)
+            setattr(cls, name, wrapper(own) if wrapper else own)
 
 
 def _invariants(cls: Any) -> tuple[Any, ...]:

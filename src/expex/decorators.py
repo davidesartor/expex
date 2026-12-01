@@ -13,7 +13,7 @@ from typing import Any, Callable, overload
 import jax
 import numpy as np
 
-from . import keys
+from . import keys, precision
 from .annotations.errors import coded
 from .annotations.spec import StaticSpec
 from .function import REGISTRY, BoundCompiled, Fn, P, Param, R, config, unwrap
@@ -32,6 +32,7 @@ def fn(
     examples: dict[str, Any] | None = None,
     in_prover: bool = True,
     rewrite_control_flow: bool | None = None,
+    compute_dtype: Any = None,
     **sizes: int,
 ) -> Callable[[Callable[P, R]], Fn[P, R]]: ...
 def fn(
@@ -46,19 +47,24 @@ def fn(
     examples: dict[str, Any] | None = None,
     in_prover: bool = True,
     rewrite_control_flow: bool | None = None,
+    compute_dtype: Any = None,
     **sizes: int,
 ) -> Any:
     """Make a function's shape annotations real."""
     def wrap(raw: Callable[..., Any]) -> Fn[Any, Any]:
         flags: dict[str, Any] = {}
+        own = compute_dtype
         fixed = sizes
         if isinstance(raw, Fn):
             flags = {"random": raw.random, "auto_vectorize": raw.auto_vectorize, "jit": raw.jit, "donate": raw.donate}
+            own = raw.compute_dtype if own is None else own
             fixed = {**{k: d.size for k, d in raw.fixed.items()}, **sizes}
             REGISTRY.discard(raw)
             raw = raw.raw
         out = Fn(raw, in_prover=in_prover, rewrite_control_flow=rewrite_control_flow, examples=examples, sizes=fixed)
         vars(out).update(flags)
+        if own is not None:
+            precision.install(out, own)
         if random:
             out.random = True
         if vectorize is not None:
@@ -96,6 +102,8 @@ def _flagged(f: Any, flag: str) -> Any:
         g._declared = set(f._declared)
         g.examples = dict(f.examples)
         g._jitted = None
+        if g.compute_dtype is not None:  # the cast wraps the body of this copy, not of f
+            precision.install(g, g.compute_dtype)
         REGISTRY.discard(f)
     else:
         g = fn(f)

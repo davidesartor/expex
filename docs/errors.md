@@ -100,6 +100,7 @@ from expex import f32, i32, Static
 | [EX801](#ex801) | An invalid decorator option |
 | [EX802](#ex802) | `@expex.random` above `@jax.jit` |
 | [EX803](#ex803) | `expex.config` has no such setting |
+| [EX804](#ex804) | `eps` / `tiny` / `huge` on a non-float array |
 
 ## 1xx · Checked calls
 
@@ -1465,7 +1466,8 @@ EX705 cannot prove 42: expected an @fn function, a module or a name
 ### EX801 · An invalid decorator option
 
 An `@expex.fn` option is invalid: an option that needs another (`donate=`
-with `jit=False`) or an unknown `remat` policy.
+with `jit=False`), an unknown `remat` policy, or a `compute_dtype=` that is not a
+float dtype.
 
 ```python
 try:
@@ -1528,3 +1530,25 @@ EX803 expex.config has no setting 'fast'
 ```
 
 **Fix.** `print(expex.config)` lists the settings.
+
+<a id="ex804"></a>
+
+### EX804 · `eps` / `tiny` / `huge` on a non-float array
+
+`expex.eps`, `expex.tiny` or `expex.huge` meets an array that is not
+floating-point, so it has no such limit.
+
+```python
+try:
+    jnp.arange(3) + expex.eps
+except TypeError as e:
+    print(e.code, e)
+```
+
+```
+EX804 expex.eps needs a floating-point array, not one of dtype int32
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex804
+```
+
+**Fix.** Use them with floating-point arrays; convert integers first
+(`x.astype(jnp.float32) + expex.eps`).

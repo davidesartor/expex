@@ -25,6 +25,7 @@ nav:
   - Functions: functions.md
   - Modules: modules.md
   - Keys and compiling: compiling.md
+  - Precision: debugging.md
   - Errors: errors.md
   - Changelog: changelog.md
 
