@@ -224,6 +224,7 @@ def test_expex_struct():
     g = Grid(cells=jnp.ones((2, 3)))
     assert g(jnp.ones(3)).shape == (2,)
     assert expex.prove(Grid.__call__).ok
+    assert "GR (= 2), GC (= 3)" in str(expex.tools.summary(g))
 
 
 def test_a_struct_built_from_a_key_with_fixed_and_free_sizes():
@@ -262,3 +263,14 @@ def test_a_struct_with_a_bad_default():
 
     assert e.value.code == "EX404"  # type: ignore[attr-defined]
     assert "Bad: the type parameter K has the default 'two'" in str(e.value)
+
+
+# --------------------------------------------------------------------- display
+
+
+def test_tools_list_it_as_fixed():
+    @fn
+    def g[B, R = 6, C = 7, H = 5](x: f32[B, R, C], w: f32[C, H]) -> f32[B, R, H]:
+        return x @ w
+
+    assert "(sizes: B, R (= 6), C (= 7), H (= 5))" in str(expex.tools.cost(g))

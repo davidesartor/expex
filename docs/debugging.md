@@ -1,6 +1,6 @@
 # Precision
 
-[Contents](README.md)
+[← Cost and diagrams](cost-and-diagrams.md) · [Contents](README.md)
 
 ## Precision constants
 

@@ -174,6 +174,16 @@ def test_pytree_rebuilds_do_not_call_init():
     assert calls == [] and type(m2.blocks) is list and len(m3.blocks) == 1
 
 
+def test_summary_diff_and_io_still_build(tmp_path):
+    s = expex.tools.summary(Stack, D=4, blocks=3, B=2)
+    assert "× 3" in str(s)
+    m = Stack(jr.key(0), D=4, blocks=2)
+    expex.save(m, tmp_path / "m.npz")
+    back = expex.load(Stack, tmp_path / "m.npz")
+    assert str(expex.tools.diff(m, back)) == "4 unchanged"
+    assert np.array_equal(back.blocks[1].w, m.blocks[1].w)
+
+
 def test_signature_shows_the_fields():
     params = list(inspect.signature(Block).parameters)
     assert params[:3] == ["w", "b", "act"] and params[-1] == "sizes"

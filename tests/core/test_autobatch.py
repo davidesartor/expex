@@ -12,6 +12,7 @@ import pytest
 import expex
 from expex import Key, ShapeError, f32, fn
 from expex import batching
+from expex import function as _fn
 
 
 @expex.module
@@ -237,8 +238,20 @@ def test_tools_bypass_the_compiled_calls():
     x = jnp.ones((8, 3))
     f(x), f(x), f(x)
     n = len(seen)
+    hooked = []
+
+    def hook(fn_, args, kwargs, run):
+        hooked.append(fn_.name)
+        return run(args, kwargs)
+
+    token = _fn.CALL_HOOK.set(hook)
+    try:
+        f(x)
+    finally:
+        _fn.CALL_HOOK.reset(token)
+    assert len(seen) == n + 1 and hooked == [f.name]  # the hook saw the element call
     jax.make_jaxpr(lambda x: f(x))(x)
-    assert len(seen) == n + 1  # traced: never cached
+    assert len(seen) == n + 2  # traced: never cached
 
 
 def test_compiled_calls_fall_back_when_jit_cannot_trace():

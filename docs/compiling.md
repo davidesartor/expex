@@ -1,6 +1,6 @@
 # Keys, compiling and sharding
 
-[← Modules](modules.md) · [Contents](README.md)
+[← Modules](modules.md) · [Contents](README.md) · [Cost and diagrams →](cost-and-diagrams.md)
 
 ## Random keys
 
@@ -113,7 +113,9 @@ float32
   model computes in f32, and its results come back in bf16 for the caller.
 - It composes with `jit`, `vectorize` and automatic batching, `remat` and
   `jax.grad`: the casts are ordinary JAX operations, so the gradients of f32
-  parameters are f32. (XLA's CPU backend
+  parameters are f32. [`examples/transformer_bf16.py`](../examples/transformer_bf16.py)
+  trains the transformer both ways: the losses agree to 0.2%, and every
+  `dot_general` of the bf16 program takes and returns bf16. (XLA's CPU backend
   may still run batched bf16 products in f32 internally; GPUs and TPUs run
   them in bf16.)
 - Nothing changes for functions without a setting: no wrapper, no cost. With
@@ -200,4 +202,4 @@ P('model',)
 
 ---
 
-[← Modules](modules.md) · [Contents](README.md)
+[← Modules](modules.md) · [Contents](README.md) · [Cost and diagrams →](cost-and-diagrams.md)

@@ -10,7 +10,8 @@
 expex is a thin layer over JAX. Declare sizes as generic parameters
 (`def f[B, T, D]`), annotate arrays with them (`x: f32[B, T, D]`), and the
 library reads those annotations: it checks every call, proves the shapes for
-every size and turns plain Python loops into `lax.scan`. It is still JAX underneath: `jax.jit` and `jax.grad` work as
+every size, turns plain Python loops into `lax.scan`, and draws, costs and
+debugs your model. It is still JAX underneath: `jax.jit` and `jax.grad` work as
 usual, and a compiled call costs the same as plain `jax.jit`.
 
 Install with `pip install expex` (Python 3.14+, JAX 0.12+).
@@ -112,11 +113,29 @@ ys = model(jnp.ones((8, 64)))  # extra leading axes are mapped over
 
 ## What the annotations give you
 
+None of this needs example data, unless it measures something:
+
+```python
+print(expex.prove(Stack.__call__))
+print(expex.tools.cost(Stack.__call__))
+```
+
+```
+__main__.Stack.__call__: proved for all sizes
+Stack.__call__   (sizes: D, L)
+  flops        2·D²·L + 10·D·L
+  parameters   D²·L + D·L
+  largest      f32[D] (D elements)
+  note: L = len(self.blocks)
+```
+
 | You write | You get | Guide |
 |---|---|---|
 | `f32[T + 1]`, `f32[heads, D // heads]`, `def f[R = 6]`, `x.sum(T)` | derived and fixed sizes, axes by name; helpers defined inside a call see its sizes | [Functions](docs/functions.md#sizes-and-axes-by-name) |
 | plain `if`, `while`, `for` | on traced values, become `lax.cond`, `lax.while_loop`, `lax.scan` | [Functions](docs/functions.md#plain-python-on-traced-values) |
 | `expex.prove(f)`, `pytest --expex pkg` | shapes proved for every size, also in CI | [Functions](docs/functions.md#proofs-without-data) |
+| `expex.tools.cost(f)` | FLOPs and parameters as formulas in the sizes | [Cost](docs/cost-and-diagrams.md) |
+| `expex.tools.summary(model)` | one row per module with parameters and FLOPs | [Modules](docs/modules.md#model-summary) |
 | `model.blocks[5].w = v` in an `@fn` | a copy with one part changed, checked against its annotation | [Modules](docs/modules.md#changing-part-of-a-model) |
 | `expex.save`, `expex.load`, `expex.tools.diff(a, b)` | checkpoints checked on load; models compared field by field | [Modules](docs/modules.md#saving-and-loading) |
 | `@expex.fn(jit=, random=, remat=, donate="auto", compute_dtype=jnp.bfloat16)` | compile, implicit keys, remat, buffer donation, mixed precision | [Compiling](docs/compiling.md) |

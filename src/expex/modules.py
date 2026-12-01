@@ -22,7 +22,7 @@ from .annotations.spec import (
 )  # fmt: skip
 from . import precision
 from .decorators import CompiledMethod, fn
-from .function import Fn, unwrap
+from .function import BoundFn, Fn, unwrap
 
 T = TypeVar("T", bound=type)
 
@@ -778,6 +778,127 @@ def _config_slot(cls: Any, names: list[str], kw: dict[str, Any]) -> Any:
         if not set(entries) & (sizes | fields):
             return _NOT_GIVEN
     return kw.pop(slot)
+
+
+def _entries(config: Any, who: str) -> dict[str, Any]:
+    entries = config_entries(config)
+    if entries is None:
+        raise coded("EX705", TypeError(
+            f"{who}: expected a config (a dict, a dataclass, a NamedTuple, a class with the "
+            f"settings as attributes, ...) after the target, got {describe(config)}."
+        ))
+    return entries
+
+
+def _list_fields(spec: Any) -> set[str]:
+    """Names of the fields that are lists of modules, in a struct and the structs inside it."""
+    out: set[str] = set()
+    todo = [spec]
+    while todo:
+        s = todo.pop()
+        if isinstance(s, (SeqSpec, TupleSpec, UnionSpec)):
+            todo += [getattr(s, "elem", None)] if isinstance(s, SeqSpec) else list(getattr(s, "elems", getattr(s, "options", ())))
+        elif isinstance(s, StructSpec):
+            for name, f in s.fields.items():
+                if isinstance(f, SeqSpec) and isinstance(f.elem, StructSpec):
+                    out.add(name)
+                todo.append(f)
+    return out
+
+
+def _defaults(spec: Any) -> dict[str, list[Any]]:
+    """The defaults of the plain fields of a struct and the structs inside it, by field name."""
+    out: dict[str, list[Any]] = {}
+    seen: set[type] = set()
+    todo = [spec]
+    while todo:
+        s = todo.pop()
+        if isinstance(s, SeqSpec):
+            todo.append(s.elem)
+        elif isinstance(s, (TupleSpec, UnionSpec)):
+            todo += list(getattr(s, "elems", getattr(s, "options", ())))
+        elif isinstance(s, StructSpec) and s.cls not in seen:
+            seen.add(s.cls)
+            for f in dataclasses.fields(s.cls):
+                sub = s.fields.get(f.name)
+                if sub is not None and sub.leafy and not isinstance(sub, StaticSpec):
+                    todo.append(sub)
+                elif f.default is not dataclasses.MISSING and not isinstance(f.default, (Initializer, _Required)):
+                    out.setdefault(f.name, []).append(f.default)
+                else:
+                    out.setdefault(f.name, []).append(_NOT_GIVEN)
+    return out
+
+
+def call_config(target: Any, config: Any, sizes: dict[str, Any], who: str) -> tuple[Any, dict[str, Any]]:
+    """For ``expex.tools.cost(f, cfg, T=128)`` and ``expex.tools.summary(m, cfg)``: the target and keywords to use."""
+    if config is None:
+        return target, sizes
+    entries = _entries(config, who)
+    t = unwrap(target)
+    f = t.fn if isinstance(t, BoundFn) else t
+    if not isinstance(f, Fn):
+        return target, {**entries, **sizes}  # the tool says what it cannot inspect
+    if f._lazy:
+        f._resolve_owner()
+    owner = getattr(f, "_owner_cls", None)
+    first = next(iter(f.params), None) if owner is not None else None
+    call = (set(f.params) | {n for n in f._declared if n.isidentifier()}) - {first}
+    model: set[str] = set()
+    takes = call | {"L"}
+    if getattr(owner, "__expex_struct__", False):
+        model_sizes, model_fields, spec = _sizes_and_fields(owner)
+        model = model_sizes | model_fields
+        if isinstance(t, BoundFn):
+            takes = call - model
+        else:
+            takes |= model_sizes | _list_fields(spec)
+            defaults = _defaults(spec)
+            changed = sorted(
+                k for k in entries
+                if k in model_fields and k not in takes and k in defaults
+                and any(d is _NOT_GIVEN or d != entries[k] for d in defaults[k])
+            )  # fmt: skip
+            if changed:
+                import warnings
+
+                try:
+                    cls: Any = owner
+                    built = jax.eval_shape(lambda: build(cls, jr.key(0), {k: v for k, v in entries.items() if k in model}))
+                except Exception as e:
+                    warnings.warn(
+                        f"{who}: the config sets {', '.join(changed)}, fields that only a model "
+                        f"has; building one from the config failed ({type(e).__name__}: {e}), so "
+                        f"the class defaults are used.",
+                        ConfigWarning,
+                        stacklevel=_user_level(),
+                    )
+                else:
+                    _misspelt(entries, takes | model, who)
+                    return f.__get__(built), {**{k: v for k, v in entries.items() if k in call - model}, **sizes}
+    _misspelt(entries, takes | model, who)
+    return target, {**{k: v for k, v in entries.items() if k in takes}, **sizes}
+
+
+def model_config(model: Any, config: Any, sizes: dict[str, Any], who: str) -> dict[str, Any]:
+    """For ``expex.tools.summary(Cls, cfg, T=128)``: the keywords to use, keywords given overriding the config."""
+    if config is None:
+        return sizes
+    entries = _entries(config, who)
+    cls = model if isinstance(model, type) else type(model)
+    call = unwrap(getattr(cls, "__call__", None))
+    names: set[str] = set()
+    if isinstance(call, Fn):
+        if call._lazy:
+            call._resolve_owner()
+        names = (set(call.params) | {n for n in call._declared if n.isidentifier()}) - {next(iter(call.params), None)}
+    try:
+        model_sizes, model_fields, _ = _sizes_and_fields(cls)
+    except Exception:
+        model_sizes, model_fields = set(), set()
+    takes = names | model_sizes | model_fields if isinstance(model, type) else names - model_sizes - model_fields
+    _misspelt(entries, names | model_sizes | model_fields, who)
+    return {**{k: v for k, v in entries.items() if k in takes}, **sizes}
 
 
 def sizes_of(model: Any) -> dict[str, int]:

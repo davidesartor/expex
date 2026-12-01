@@ -1,4 +1,4 @@
-"""Sizes from a config: ``Model(key, cfg)``, ``model.sizes``."""
+"""Sizes from a config: ``Model(key, cfg)``, ``expex.tools.cost(f, cfg)``, ``model.sizes``."""
 
 import argparse
 import dataclasses
@@ -169,6 +169,42 @@ def test_model_sizes():
     abstract = jax.eval_shape(lambda: Model(jr.key(0), Small))
     assert abstract.sizes == {"D": 8, "F": 16, "blocks": 2, "heads": 2}
     assert Attention(jnp.eye(4)).sizes == {"D": 4, "heads": 4}
+
+
+def test_cost_takes_a_config():
+    cfg = dataclasses.replace(TrainConfig(), heads=4)  # the class default: formulas in the sizes
+    want = expex.tools.cost(Model.__call__, D=16, F=32, blocks=3, T=8)
+    got = expex.tools.cost(Model.__call__, cfg, T=8)
+    assert got.flops == want.flops and got.parameters == want.parameters
+    assert str(got) == str(want)
+    m = Model(jr.key(0), cfg)
+    bound = expex.tools.cost(m.__call__, m.sizes, T=8)
+    assert bound.flops == got.flops and bound.parameters == got.parameters
+    symbolic = expex.tools.cost(Model.__call__, {"F": 32, "lr": 0.1})  # D, L and T stay symbolic
+    assert symbolic.flops == expex.tools.cost(Model.__call__, F=32).flops
+
+
+def test_cost_applies_a_field_the_class_default_does_not_have():
+    cfg = dataclasses.replace(TrainConfig(), heads=4)  # the class default
+    four = expex.tools.cost(Model.__call__, cfg, T=8)
+    cfg = dataclasses.replace(TrainConfig(), heads=8)  # built abstractly, so it counts
+    eight = expex.tools.cost(Model.__call__, cfg, T=8)
+    m = Model(jr.key(0), cfg)
+    assert eight.flops == expex.tools.cost(m.__call__, T=8).flops != four.flops
+
+
+def test_summary_takes_a_config():
+    cfg = TrainConfig()
+    want = expex.tools.summary(Model, D=16, F=32, blocks=3, heads=2, T=8)
+    got = expex.tools.summary(Model, cfg, T=8)
+    assert str(got) == str(want)
+    m = Model(jr.key(0), cfg)
+    assert str(expex.tools.summary(m, m.sizes, T=8)) == str(expex.tools.summary(m, T=8))
+
+
+def test_a_tool_given_something_else():
+    with pytest.raises(TypeError, match="expected a config"):
+        expex.tools.cost(Model.__call__, 3)
 
 
 def test_field_wise_construction_costs_the_same():

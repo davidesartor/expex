@@ -1,6 +1,7 @@
 """``Fn``: a function whose signature is read, checked on every call and put to work."""
 
 import ast
+import contextvars
 import dataclasses
 import functools
 import inspect
@@ -37,6 +38,12 @@ try:  # private, but there is no public way to ask "is this value being vmapped?
 except Exception:  # pragma: no cover
     pass
 
+
+#: Set by ``expex.tools.summary`` while it traces: ``hook(fn, args, kwargs, run)`` wraps every
+#: checked call (``run(args, kwargs)`` runs it), to put it in a ``jax.named_scope``.
+CALL_HOOK: contextvars.ContextVar[Callable[..., Any] | None] = contextvars.ContextVar(
+    "expex_call_hook", default=None
+)
 
 P = ParamSpec("P")
 Q = ParamSpec("Q")
@@ -537,7 +544,7 @@ class Fn(Generic[P, R]):
 
     def _call(self, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
         __tracebackhide__ = True
-        if (config.jit if self.jit is None else self.jit) and not _traced(args, kwargs):
+        if (config.jit if self.jit is None else self.jit) and CALL_HOOK.get() is None and not _traced(args, kwargs):
             if self._jitted is None or self._jitted.owner() is not self:  # absent, or copied with the Fn
                 from .decorators import JitCalls
 
@@ -605,6 +612,22 @@ class Fn(Generic[P, R]):
                 return True
         return False
 
+    def _wants_batch(self, args: tuple[Any, ...], kwargs: dict[str, Any], force: bool) -> bool:
+        """Whether the argument check would ask to map over extra leading axes."""
+        if not self._auto():
+            return False
+        if not force and not config.checked and not self._needs_sizes:
+            return bool(self._ranked) and self._extra_rank(args, kwargs)
+        if self._lazy:
+            self._resolve_owner()
+        try:
+            self._match_args(self._sig.bind(*args, **kwargs).arguments, Env())
+        except Mismatch as m:
+            return batching.extra_axes(self, m)
+        except Exception:
+            return False
+        return False
+
     def _unknown_in(
         self, where: str, text: Any, glb: dict[str, Any], scope: dict[str, Any], params: Any
     ) -> None:
@@ -656,6 +679,10 @@ class Fn(Generic[P, R]):
         self, args: tuple[Any, ...], kwargs: dict[str, Any], env: Env | None, force: bool
     ) -> Any:
         __tracebackhide__ = True
+        if (hook := CALL_HOOK.get()) is not None:
+            if self._wants_batch(args, kwargs, force):
+                raise batching.Rebatch
+            return hook(self, args, kwargs, lambda a, k: self._checked(a, k, env, force))
         return self._checked(args, kwargs, env, force)
 
     def _checked(
@@ -675,7 +702,7 @@ class Fn(Generic[P, R]):
             bound = self._sig.bind(*args, **kwargs).arguments
         except TypeError:
             return self._body(args, kwargs)  # let Python raise its own error
-        try:
+        try:  # as _match_args, inlined: this is every checked call
             for name in self.static_refs:
                 v = bound[name] if name in bound else self.params[name].default
                 v = _concrete_int(v)
@@ -749,6 +776,45 @@ class Fn(Generic[P, R]):
             if self.where:
                 self._check_where(env, final=True)
         return out
+
+    def _match_args(self, bound: dict[str, Any], env: Env) -> None:
+        """Bind this call's sizes in ``env`` and match the arguments (raises ``Mismatch``)."""
+        for name in self.static_refs:
+            v = bound[name] if name in bound else self.params[name].default
+            v = _concrete_int(v)
+            if isinstance(v, Tracer):
+                raise coded("EX202", StageError(
+                    f"{self.name}(): `{name}` sets a size, so it must be known when the "
+                    f"function is traced, but it is traced. Under jax.jit, mark it static: "
+                    f"jax.jit(f, static_argnames=\"{name}\")."
+                ))
+            size = self.size_params.get(name, name)
+            if isinstance(v, (int, np.integer)) and not isinstance(v, bool):
+                env.dims[size] = int(v)
+                env.origin[size] = f"the argument `{name}`"
+            elif jax.export.is_symbolic_dim(v):  # a size passed on under the prover: `self.empty(T)`
+                env.dims[size] = v
+                env.origin[size] = f"the argument `{name}`"
+        if self.field_refs:
+            obj = bound.get(next(iter(self.params)))
+            for name in self.field_refs:
+                v = _concrete_int(getattr(obj, name, None))
+                if isinstance(v, (int, np.integer)) and not isinstance(v, bool):
+                    env.dims[name] = int(v)
+                    env.origin[name] = f"`self.{name}`"
+        for name, spec in self._check_inputs:
+            if name in bound:
+                kind = self._var_kinds.get(name)
+                if kind is None:
+                    spec.match(bound[name], name, env)
+                elif kind is inspect.Parameter.VAR_POSITIONAL:
+                    for i, v in enumerate(bound[name]):
+                        spec.match(v, f"{name}[{i}]", env)
+                else:
+                    for k, v in bound[name].items():
+                        spec.match(v, k, env)
+        if env.deferred:
+            resolve(env)
 
     def _solve_where(self, env: Env) -> None:
         """Bind the one size an equality still leaves open: `assert D == H * K` gives K."""

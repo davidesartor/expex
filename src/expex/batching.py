@@ -317,8 +317,10 @@ class _Compiled:
 
     def call(self, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
         __tracebackhide__ = True
+        from .function import CALL_HOOK
+
         config = _config()
-        if self.off:
+        if self.off or CALL_HOOK.get() is not None:
             return _UNCACHED
         f = self.owner()
         assert f is not None

@@ -154,7 +154,8 @@ ShapeError: drop(): argument `board` does not match its annotation.
     axis 1 should be Rows, which is fixed at 6, but is 5.
 ```
 
-The prover treats `Rows` as the constant 6. Type checkers do not know the decorator's names, so
+The prover treats `Rows` as the constant 6, and `expex.tools.cost` lists it as
+`Rows (= 6)`. Type checkers do not know the decorator's names, so
 they flag `Rows` as undefined; a type parameter with a default fixes a size
 too, in a form they accept (`def drop[B, Rows = Literal[6]]`). A class's fixed sizes (`class Board[Rows = 6, Cols = 7]`)
 are fixed in its fields and its methods; building one from a key takes only its
@@ -422,7 +423,8 @@ millisecond from the third call on. This changes what you see in Python:
   happen while the body is traced: on the first call, on the second (traced
   for `jax.jit`), and not on later calls with the same shapes. `print` on an
   array inside a converted body prints from the compiled code, every call.
-- Inside any JAX transformation nothing is compiled this way.
+- While a tool watches calls and inside any JAX transformation, nothing is
+  compiled this way: tools see every call.
 - A body that works only outside `jax.jit` (one that reads an array's value
   with `float(x)`, say) runs uncompiled, and is not compiled again.
 - `expex.config(compile_vectorized=False)` (or `EXPEX_COMPILE_VECTORIZED=0`)

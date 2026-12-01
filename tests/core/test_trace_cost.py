@@ -256,3 +256,9 @@ def test_unrolled_layers_compile_to_a_program_linear_in_the_depth():
     assert scan.params["unroll"] == 12  # still traced once
     body = collections.Counter(e.primitive.name for e in scan.params["jaxpr"].jaxpr.eqns)
     assert body["optimization_barrier"] == 1
+
+
+def test_tools_see_through_the_barrier():
+    with expex.config(unroll_layers=0):
+        rolled = expex.tools.cost(Tower.__call__)
+    assert str(expex.tools.cost(Tower.__call__).flops) == str(rolled.flops)

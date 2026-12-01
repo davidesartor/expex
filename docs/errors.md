@@ -110,6 +110,7 @@ from expex import f32, i32, Static
 | [EX703](#ex703) | No sizes satisfy the constraints |
 | [EX704](#ex704) | The function raised while traced on abstract inputs |
 | [EX705](#ex705) | A tool was given something it cannot inspect |
+| [EX706](#ex706) | An unknown size or parameter given to a tool |
 
 **8xx · Decorators and settings**
 
@@ -1697,7 +1698,7 @@ EX704 example.pool: error
 
 ### EX705 · A tool was given something it cannot inspect
 
-A tool (`expex.prove`) is given something it cannot inspect: not an
+A tool (`expex.prove`, `expex.tools.cost`, `expex.tools.summary`) is given something it cannot inspect: not an
 `@expex.fn`, not a struct, or a function without source.
 
 ```python
@@ -1714,6 +1715,30 @@ EX705 cannot prove 42: expected an @fn function, a module or a name
 
 **Fix.** Pass an `@expex.fn` function, a struct method (`Model.__call__`, or
 `model.__call__` bound to an instance), a module, or the name of one.
+
+<a id="ex706"></a>
+
+### EX706 · An unknown size or parameter given to a tool
+
+A tool is given a size or parameter by name that the function does not have.
+
+```python
+@expex.fn
+def mix[D](x: f32[D], w: f32[D, D]) -> f32[D]:
+    return w @ x
+
+try:
+    expex.tools.cost(mix, N=4)
+except TypeError as e:
+    print(e.code, e)
+```
+
+```
+EX706 mix: unknown size or parameter `N`
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex706
+```
+
+**Fix.** Use the names of the function's sizes and parameters (here `D`).
 
 ## 8xx · Decorators and settings
 

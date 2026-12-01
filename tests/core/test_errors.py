@@ -34,10 +34,6 @@ INTERNAL = {
     ("staging/flow.py", "NameError"): "an undefined variable's __bool__: the converter deletes those first",
 }
 
-# Raised by code whose feature is not released yet: no section until it is.
-LATER = {'EX706'}
-DOCUMENTED = [c for c in CODES if c not in LATER]
-
 
 def _sections() -> dict[str, str]:
     """code -> the text of its section of docs/errors.md."""
@@ -52,15 +48,15 @@ def _blocks(md: str, lang: str = "python") -> list[str]:
 
 def test_every_code_has_a_section():
     sections = _sections()
-    assert list(sections) == DOCUMENTED  # in order, none missing, none extra
+    assert list(sections) == list(CODES)  # in order, none missing, none extra
     for code, text in sections.items():
         assert f"### {code} · {CODES[code]}\n" in text, code
         assert "**Fix.**" in text and len(_blocks(text)) == 1, code
     index = PAGE.read_text().split("<a id=")[0]
-    assert all(f"[{c}](#{c.lower()})" in index for c in DOCUMENTED)
+    assert all(f"[{c}](#{c.lower()})" in index for c in CODES)
 
 
-@pytest.mark.parametrize("code", DOCUMENTED)
+@pytest.mark.parametrize("code", list(CODES))
 def test_section_example_raises_its_code(code, tmp_path, monkeypatch):
     """Each section's example, run alone after the page's imports, raises its error and prints it."""
     monkeypatch.chdir(tmp_path)  # some examples save files

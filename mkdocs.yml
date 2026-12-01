@@ -25,6 +25,7 @@ nav:
   - Functions: functions.md
   - Modules: modules.md
   - Keys, compiling and sharding: compiling.md
+  - Cost and diagrams: cost-and-diagrams.md
   - Precision: debugging.md
   - Errors: errors.md
   - Changelog: changelog.md
