@@ -423,8 +423,9 @@ millisecond from the third call on. This changes what you see in Python:
   happen while the body is traced: on the first call, on the second (traced
   for `jax.jit`), and not on later calls with the same shapes. `print` on an
   array inside a converted body prints from the compiled code, every call.
-- While a tool watches calls and inside any JAX transformation, nothing is
-  compiled this way: tools see every call.
+- While a tool watches calls (`expex.tools.diagram`, `expex.debug.watch`, ...) and
+  inside any JAX transformation, nothing is compiled this way: tools see every
+  call.
 - A body that works only outside `jax.jit` (one that reads an array's value
   with `float(x)`, say) runs uncompiled, and is not compiled again.
 - `expex.config(compile_vectorized=False)` (or `EXPEX_COMPILE_VECTORIZED=0`)

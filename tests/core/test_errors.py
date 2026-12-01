@@ -30,6 +30,7 @@ INTERNAL = {
     ("_diagram.py", "RuntimeError"): "the profiler failed: caught, timing falls back to an estimate",
     ("annotations/sym.py", "AttributeError"): "a namespace's __getattr__",
     ("annotations/sym.py", "KeyError"): "a namespace lookup, caught",
+    ("tools/inspect.py", "ValueError"): "a tab that cannot be drawn: caught, the tab shows it",
     ("staging/loops.py", "IndexError"): "rows.__getitem__ ends iteration (Python's protocol)",
     ("staging/loops.py", "_CannotLower"): "caught: the loop is unrolled instead",
     ("staging/flow.py", "IndexError"): "a full `bounded` list, as Python's own containers raise",

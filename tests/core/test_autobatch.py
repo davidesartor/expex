@@ -243,6 +243,15 @@ def test_diagram_labels_mapped_calls_per_element(tmp_path):
     assert _fn.CALL_HOOK.get() is None
 
 
+def test_watch_sees_mapped_calls():
+    m, h = model(), jr.normal(jr.key(1), (6, 4))
+    for _ in range(3):  # compiled after the first call, but not while watched
+        m(h)
+    auto = expex.debug.watch(lambda m: m(h).sum(), m)
+    explicit = expex.debug.watch(lambda m: (m.norm.vectorize(h) @ m.w).sum(), m)
+    assert [r.name for r in auto.rows if "norm" in r.name] == [r.name for r in explicit.rows if "norm" in r.name] != []
+
+
 # ------------------------------------------------------- compiled eager calls
 
 
@@ -295,6 +304,8 @@ def test_tools_bypass_the_compiled_calls():
     assert len(seen) == n + 1 and hooked == [f.name]  # the hook saw the element call
     jax.make_jaxpr(lambda x: f(x))(x)
     assert len(seen) == n + 2  # traced: never cached
+    report = expex.debug.find_nan(lambda x: jnp.sqrt(-f(x)), x)
+    assert report is not None and "sqrt" in str(report)
 
 
 def test_compiled_calls_fall_back_when_jit_cannot_trace():

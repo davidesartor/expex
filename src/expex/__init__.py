@@ -40,7 +40,7 @@ from .staging.axes import einsum, rearrange
 from .staging.flow import Padded, bounded
 from .staging.loops import rows, stack
 from .tools.prove import Report, prove
-from . import tools  # isort: skip
+from . import debug, tools  # isort: skip
 
 __all__ = [
     # decorate
@@ -53,7 +53,7 @@ __all__ = [
     # inside functions
     "key", "rng", "seed", "rows", "stack", "einsum", "rearrange", "bounded", "Padded",
     # tools
-    "tools", "config", "compile_cache",
+    "tools", "debug", "config", "compile_cache",
     # types and errors
     "Fn", "Report", "ShapeError", "StageError", "ConfigWarning",
 ]  # fmt: skip

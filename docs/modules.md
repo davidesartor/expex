@@ -209,6 +209,44 @@ FLOPs of a call, as formulas in the sizes and as numbers. `expex.tools.summary(S
 D=16, blocks=24)` gives the same without building the model. In a notebook,
 or with `.save("summary.html")`, it is a collapsible, sortable table.
 
+### One page for a model
+
+`expex.tools.inspect` puts the summary, the diagram, the cost of each module, the
+activations and the line profile in one page, with a tab each:
+
+```python
+x = jnp.ones((8, 16))
+page = expex.tools.inspect(model, x)                                    # x: example inputs of model(x)
+page = expex.tools.inspect(model, x, loss=lambda m, x: (m(x) ** 2).mean())   # gradients too
+page.save("model.html")                                           # in a notebook, it shows itself
+print(page)
+```
+
+```
+<expex.tools.inspect Stack: summary, diagram, cost, activations, profile>
+```
+
+- The inputs fix the call's sizes (`B=8` here) and give the **Activations**
+  tab: `expex.debug.watch` of `loss(model, *args)`, or of the forward call
+  alone (no gradients) without a loss. Without inputs, sizes go by keyword
+  (`expex.tools.inspect(model, B=64)`), and `expex.tools.inspect(Stack, D=16, blocks=24,
+  B=64)` builds nothing, as `expex.tools.summary` does.
+- Each tab is the tool's own view: `summary`, `diagram`, `cost` (one card per
+  module, formula and number; modules with the same estimate share one),
+  `debug.watch`, `debug.profile`. Clicking a module in any of them selects it
+  everywhere: its summary row is highlighted, the diagram opens and centres
+  it, and the cost cards, activation rows and profile sections are filtered
+  to it and the modules inside it (Esc shows everything again).
+- One self-contained file, light or dark with the system or a toggle; the
+  diagram's page is embedded gzipped. A tool that fails leaves its error
+  in its tab (`page.errors`), with the diagram of a `ShapeError`.
+
+In a notebook, structs, `ShapeError`s, `expex.prove` reports and `expex.tools.cost`
+estimates also display themselves: a struct as a tree of its fields with their
+shapes and parameter counts (`Stack[D=16]  6,528 parameters`; arrays are not
+printed), an error with its diagram (traced when shown, not when raised), a
+proof as a table whose failures open. Nothing is computed until then.
+
 ## Sizes from a config
 
 One config object can drive the constructor and the tools, in place of the

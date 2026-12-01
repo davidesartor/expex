@@ -21,8 +21,8 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Typing :: Typed",
 ]
-# Tested with JAX 0.12.1 and NumPy 2.5 (see benchmarks/results/); parts of the prover
-# read JAX internals, so later JAX versions may need work.
+# Tested with JAX 0.12.1 and NumPy 2.5 (see benchmarks/results/); debug.find_nan and parts
+# of the prover read JAX internals, so later JAX versions may need work.
 dependencies = ["jax>=0.12", "numpy>=2.0"]
 
 [project.optional-dependencies]

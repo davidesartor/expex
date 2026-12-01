@@ -4,6 +4,7 @@ from .._diagram import Diagram, diagram
 from ..annotations.dims import show
 from .cost import cost
 from .diff import Diff, diff
+from .inspect import Inspect, inspect
 from .summary import Summary, summary
 
-__all__ = ["cost", "diff", "summary", "diagram", "show", "Diff", "Summary", "Diagram"]
+__all__ = ["cost", "diff", "summary", "diagram", "inspect", "show", "Diff", "Summary", "Diagram", "Inspect"]

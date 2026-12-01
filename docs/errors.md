@@ -1699,7 +1699,8 @@ EX704 example.pool: error
 
 ### EX705 · A tool was given something it cannot inspect
 
-A tool (`expex.prove`, `expex.tools.cost`, `expex.tools.summary`) is given something it cannot inspect: not an
+A tool (`expex.prove`, `expex.tools.cost`, `expex.tools.summary`, `expex.debug.shapes`,
+`debug.watch`) is given something it cannot inspect: not an
 `@expex.fn`, not a struct, or a function without source.
 
 ```python

@@ -277,3 +277,12 @@ def test_tools_list_it_as_fixed():
     d = expex.tools.diagram(g)
     assert d.text.splitlines()[0].endswith(".g   sizes B · R (= 6) · C (= 7) · H (= 5)")
     assert "R (= 6)" in d.svg
+
+
+def test_inspect_lists_it_as_fixed():
+    @expex.struct
+    class Grid[GR = 2, GC = 3]:
+        cells: f32[GR, GC]
+
+    page = expex.tools.inspect(Grid(cells=jnp.ones((2, 3))))
+    assert "GR (= 2)" in page.html()
