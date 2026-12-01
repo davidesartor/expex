@@ -151,6 +151,26 @@ Stack.__call__   (sizes: D, L)
 | Equinox, Flax, Optax, Orbax | `@expex.fn` on their modules; `expex.mask` for optimizer masks | [Interop](docs/interop.md) |
 | `python -m expex shapes file.py --json` | shapes and failures for editors; [VS Code](editors/vscode/) shows them inline | [Editors](docs/tools.md#vs-code) |
 
+## Ported projects
+
+Popular JAX projects rewritten in this style, each checked against the original,
+with every shape proved and a [notebook](examples/notebooks/) with outputs
+([details](docs/design.md#the-seven-ports-in-detail)). Lines count code only. Speed
+is the port's against the original's, jit-compiled on a quiet 4-core CPU: best of 25
+interleaved rounds, median in brackets; above 1x the port is faster (source:
+[`benchmarks/results/cpu-2026-11-25-v0.1.md`](benchmarks/results/cpu-2026-11-25-v0.1.md);
+no GPU numbers yet).
+
+| Project | Port | Lines, port vs original | Matches the original | Speed (CPU) |
+|---|---|---|---|---|
+| [PureJaxRL](https://github.com/luchris429/purejaxrl) PPO | [`examples/ppo/`](examples/ppo/) | | first 55–64 of 976 updates identical (depends on the CPU), then float32 drift | the same: 1.01x (1.02x) |
+| [mamba-jax](https://github.com/vvvm23/mamba-jax) | [`examples/mamba/`](examples/mamba/) | | logits to 6e-7, tokens exact | forward 5.2x (5.8x), gradients 5.4x (6.0x); generation the same, 1.03x (1.00x) |
+| [llama-2-jax](https://github.com/ayaka14732/llama-2-jax) | [`examples/llama/`](examples/llama/) | 101 in 1 file vs 478 in 15 | logits to 8e-7, tokens exact | forward 1.08x (1.14x), gradients 1.61x (1.71x), generation 1.48x (1.58x) |
+| [Pgx](https://github.com/sotetsuk/pgx) Connect Four, Othello | [`examples/pgx/`](examples/pgx/) | 81 vs 161; 107 vs 204 | every state identical | Connect Four 1.50x (1.61x); Othello 1.07x (1.10x) |
+| [Vision Transformer](https://github.com/google-research/vision_transformer) | [`examples/vit/`](examples/vit/) | 85 vs 183 | logits to 5e-7, gradients to 9e-7 | slightly slower: forward 0.92x (0.96x), gradients 0.93x (1.01x) |
+| [mctx](https://github.com/google-deepmind/mctx) MuZero, Gumbel MuZero | [`examples/mctx/`](examples/mctx/) | 340 in 1 file vs 691 in 7 | every tree bit-identical | the same: MuZero 1.02x (0.98x), Gumbel 1.08x (1.11x) |
+| [JaxNeRF](https://github.com/google-research/google-research/tree/master/jaxnerf) | [`examples/nerf/`](examples/nerf/) | 138 vs 334 | pixels to 2.4e-7, loss exact | render slightly slower, 0.96x (0.93x); gradients 1.08x (1.02x) |
+
 ## More
 
 [The guide](docs/README.md), one page per topic with every feature and its examples ·
