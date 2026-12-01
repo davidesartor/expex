@@ -248,7 +248,8 @@ diff: failed
 `expex.prove(split_heads)` proves it for every `D` and `heads` with
 `D % heads == 0`. Parameters such as `heads: int` are tried at a few values
 (ints at 1 and 2, bools both ways, every `Literal` and enum value); others take
-`@expex.fn(examples={"name": [...]})`. Prove a whole package with `pytest --expex pkg`.
+`@expex.fn(examples={"name": [...]})`. Prove a whole package with `python -m expex pkg`
+or `pytest --expex pkg`.
 
 Python control flow on a size (`if T > 1:`, `if T == 6:`, `x.shape[0] in (4, 5)`)
 is proved one region of sizes at a time: `T >= 2`, then `1 >= T`. Where no
@@ -417,7 +418,8 @@ ShapeError: normalize(): argument `scale` does not match its annotation, even wi
   `vectorize=True` or `expex.config.vectorize` is set explicitly (by
   `expex.config(vectorize=True)`, by assigning it, or by `EXPEX_VECTORIZE`).
   Their annotations were often never enforced, and mapping would turn a real
-  mismatch into a confusing error later on.
+  mismatch into a confusing error later on
+  ([Coming from jaxtyping](porting.md#coming-from-jaxtyping)).
 
 Outside `jax.jit`, a mapped call would be traced again and run operation by
 operation on every call. So from the second call with the same shapes, dtypes

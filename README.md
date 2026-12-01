@@ -138,7 +138,7 @@ Stack.__call__   (sizes: D, L)
 |---|---|---|
 | `f32[T + 1]`, `f32[heads, D // heads]`, `def f[R = 6]`, `x.sum(T)` | derived and fixed sizes, axes by name; helpers defined inside a call see its sizes | [Functions](docs/functions.md#sizes-and-axes-by-name) |
 | plain `if`, `while`, `for` | on traced values, become `lax.cond`, `lax.while_loop`, `lax.scan` | [Functions](docs/functions.md#plain-python-on-traced-values) |
-| `expex.prove(f)`, `pytest --expex pkg` | shapes proved for every size, also in CI | [Functions](docs/functions.md#proofs-without-data) |
+| `expex.prove(f)`, `python -m expex pkg/ --watch`, `pytest --expex pkg` | shapes proved for every size, also on save and in CI | [Functions](docs/functions.md#proofs-without-data), [CLI](docs/tools.md) |
 | `expex.tools.cost(f)`, `expex.debug.profile(f)` | FLOPs and parameters as formulas in the sizes, also per source line | [Cost](docs/cost-and-diagrams.md) |
 | `expex.tools.diagram(f)`, `.timed(model, x)`, `e.diagram` | the diagram above, drawn from the code (SVG, PNG, interactive HTML); timed; a `ShapeError`'s failing call in red | [Diagrams](docs/cost-and-diagrams.md#diagrams) |
 | `expex.tools.summary(model)`, `expex.tools.inspect(model, x)` | one row per module with parameters and FLOPs; every tool on one page | [Modules](docs/modules.md#model-summary) |
@@ -147,6 +147,7 @@ Stack.__call__   (sizes: D, L)
 | `expex.debug.shapes`, `.find_nan`, `.watch` | shapes line by line, where a NaN first appeared, activations and gradients per layer | [Debugging](docs/debugging.md) |
 | `@expex.fn(jit=, random=, remat=, donate="auto", compute_dtype=jnp.bfloat16)` | compile, implicit keys, remat, buffer donation, mixed precision | [Compiling](docs/compiling.md) |
 | `expex.shard(f, mesh, B="data", D="model")` | shardings from axis names | [Sharding](docs/compiling.md#sharding) |
+| `expex.tools.annotate(f, *examples)`, `python -m expex migrate jaxtyping` | annotations proposed for plain JAX code; jaxtyping code runs as it is | [Porting](docs/porting.md) |
 | Equinox, Flax, Optax, Orbax | `@expex.fn` on their modules; `expex.mask` for optimizer masks | [Interop](docs/interop.md) |
 
 ## More

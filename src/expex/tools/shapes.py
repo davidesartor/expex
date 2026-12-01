@@ -119,7 +119,7 @@ def shapes(f: Callable[..., Any], *args: Any, **kwargs: Any) -> ShapeTrace:
             title = f"{getattr(raw, '__qualname__', raw.__name__)} at {fname}:{start}"
         else:
             title = _symbolic_run(target)
-    except Exception as e:  # the lines before the error
+    except Exception as e:  # the lines before the error, for `python -m expex shapes`
         with contextlib.suppress(AttributeError):
             setattr(e, "shapes", _listing(f"{raw.__qualname__}: stopped by the error", src_lines, start, seen))
         raise

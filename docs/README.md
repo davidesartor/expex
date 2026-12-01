@@ -9,6 +9,8 @@ The full reference, one page per topic.
 | [Keys, compiling and sharding](compiling.md) | random keys, `jit` / `remat` / `donate`, gradients, mixed precision, sharding |
 | [Cost and diagrams](cost-and-diagrams.md) | FLOPs and parameters as formulas, line profiles, architecture diagrams |
 | [Precision and debugging](debugging.md) | `eps` / `tiny` / `huge`, NaN hunting, shapes, memory, watching layers |
+| [Command line and editors](tools.md) | `python -m expex`, watch mode |
+| [Porting JAX code](porting.md) | `expex.tools.annotate`: annotations proposed for plain JAX functions from a run on examples; code annotated with jaxtyping |
 | [Errors](errors.md) | every error by its code (`EX101`): what triggers it, an example, and the fix |
 | [Equinox, Flax, Optax and Orbax](interop.md) | expex in Equinox and Flax modules, optimizers and masks (`expex.mask`), checkpoints with Orbax or `expex.save` |
 

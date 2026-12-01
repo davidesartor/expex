@@ -7,8 +7,10 @@ message ends with a link to the section of this page that explains it:
   see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex101
 ```
 
-The code is also `e.code` on the exception and `report.code` on a failed
-[`expex.prove`](functions.md) report. Some errors are JAX's or Python's own
+The code is also `e.code` on the exception, `report.code` on a failed
+[`expex.prove`](functions.md) report, and `code` (with `href`, the link) in the
+diagnostics of [`python -m expex shapes --json`](tools.md), which the editor
+extension shows next to each diagnostic. Some errors are JAX's or Python's own
 (`TracerBoolConversionError`, `NameError`): expex adds a note to them, ending
 with the link, and sets `e.code` too.
 
@@ -112,6 +114,7 @@ from expex import f32, i32, Static
 | [EX704](#ex704) | The function raised while traced on abstract inputs |
 | [EX705](#ex705) | A tool was given something it cannot inspect |
 | [EX706](#ex706) | An unknown size or parameter given to a tool |
+| [EX707](#ex707) | `expex.tools.annotate` cannot use the names or the source |
 | [EX708](#ex708) | A diagram cannot be saved or explained |
 
 **8xx · Decorators and settings**
@@ -1736,7 +1739,7 @@ EX704 example.pool: error
 ### EX705 · A tool was given something it cannot inspect
 
 A tool (`expex.prove`, `expex.tools.cost`, `expex.tools.summary`, `expex.debug.shapes`,
-`debug.watch`) is given something it cannot inspect: not an
+`expex.tools.annotate`, `debug.watch`) is given something it cannot inspect: not an
 `@expex.fn`, not a struct, or a function without source.
 
 ```python
@@ -1777,6 +1780,31 @@ EX706 mix: unknown size or parameter `N`
 ```
 
 **Fix.** Use the names of the function's sizes and parameters (here `D`).
+
+<a id="ex707"></a>
+
+### EX707 · `expex.tools.annotate` cannot use the names or the source
+
+`expex.tools.annotate` is given axis names it cannot use (not identifiers, more names
+than axes, one name for two sizes), or asked to write a file it cannot.
+
+```python
+def mean_rows(x):
+    return x.mean(0)
+
+try:
+    expex.tools.annotate(mean_rows, jnp.ones((4, 3)), names={"x": ["T", "D", "E"]})
+except ValueError as e:
+    print(e.code, e)
+```
+
+```
+EX707 names for `x`: 3 names for 2 axes (4, 3)
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex707
+```
+
+**Fix.** Give one valid name per axis, `names={"x": ["T", "D"]}` (`_` leaves an axis to
+annotate); call `.write()` only on a function defined in a file.
 
 <a id="ex708"></a>
 

@@ -50,6 +50,9 @@ Repository = "https://github.com/davidesartor/expex"
 Issues = "https://github.com/davidesartor/expex/issues"
 Changelog = "https://github.com/davidesartor/expex/blob/main/CHANGELOG.md"
 
+[project.scripts]
+expex = "expex.__main__:main"
+
 [project.entry-points.pytest11]
 expex = "expex.pytest_plugin"
 

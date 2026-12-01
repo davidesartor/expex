@@ -65,6 +65,7 @@ CODES = {
     "EX704": "The function raised while traced on abstract inputs",
     "EX705": "A tool was given something it cannot inspect",
     "EX706": "An unknown size or parameter given to a tool",
+    "EX707": "`expex.tools.annotate` cannot use the names or the source",
     "EX708": "A diagram cannot be saved or explained",
     "EX801": "An invalid decorator option",
     "EX802": "`@expex.random` above `@jax.jit`",

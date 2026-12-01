@@ -27,6 +27,8 @@ nav:
   - Keys, compiling and sharding: compiling.md
   - Cost and diagrams: cost-and-diagrams.md
   - Precision and debugging: debugging.md
+  - Command line and editors: tools.md
+  - Porting JAX code: porting.md
   - Errors: errors.md
   - Equinox, Flax, Optax and Orbax: interop.md
   - Changelog: changelog.md
