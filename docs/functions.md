@@ -132,6 +132,33 @@ print(expex.prove(running_mean))                    # proved for all sizes
   prover the sizes are symbolic, so code built from them is proved for all sizes.
 - `Dim` classes and variadics (`*B`, a tuple of sizes) work the same way.
 
+A size can also be fixed by the decorator, which instantiates the function
+at that size, as a const generic: `@expex.fn(Rows=6)` makes `Rows` 6 in the
+annotations and the body, and it is not a type parameter:
+
+```python
+@expex.fn(Rows=6, Cols=7)
+def drop[B](board: i32[B, Rows, Cols], col: i32[B]) -> i32[B, Rows, Cols]:
+    def one(b, c):
+        row = Rows - 1 - (b != 0).sum(Rows)[c]       # a size, and an axis
+        return b.at[row, c].set(1)
+    return jax.vmap(one)(board, col)
+
+drop(jnp.zeros((2, 6, 7), jnp.int32), jnp.array([3, 0])).sum()   # 2
+```
+
+```
+>>> drop(jnp.zeros((2, 5, 7), jnp.int32), jnp.array([3, 0]))
+ShapeError: drop(): argument `board` does not match its annotation.
+    ...
+    axis 1 should be Rows, which is fixed at 6, but is 5.
+```
+
+The prover treats `Rows` as the constant 6. Type checkers do not know the decorator's names, so
+they flag `Rows` as undefined; a type parameter with a default fixes a size
+too, in a form they accept (`def drop[B, Rows = Literal[6]]`). Python wants parameters with defaults last; a fixed size written as
+a bound, `Rows: Literal[6]`, can go anywhere.
+
 Type checkers want a default to be a type, so they flag the `def` line of
 `Rows = 6` (only that line; calls are still checked). Two spellings pass
 pyright and mypy as they are, for code type-checked in CI: `Rows = Literal[6]`,
@@ -140,7 +167,7 @@ the function is defined ([EX404](errors.md#ex404)). A `Dim` class,
 `class Rows(Dim, size=6)`, fixes a size shared by many functions.
 
 Functions defined in the body see the sizes of the call they are made in, as
-values and as axes. So do lambdas and comprehensions,
+values and as axes, like `one` above. So do lambdas and comprehensions,
 even when they run later or are passed to another `@fn`. A helper defined
 outside the function does not see them: calling one that uses `D` is a
 `NameError`, with a note suggesting to define it inside, or to make it an

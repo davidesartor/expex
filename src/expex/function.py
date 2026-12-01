@@ -144,6 +144,25 @@ def _scope(raw: Callable[..., Any], localns: dict[str, Any], owner: type | None 
     return out
 
 
+def _fixed_dims(raw: Callable[..., Any], sizes: dict[str, int]) -> dict[str, Any]:
+    """``@expex.fn(Rows=6)``'s sizes as ``Dim`` classes; EX404 for a bad one."""
+    owner = getattr(raw, "__qualname__", raw)
+    params = {tp.__name__ for tp in getattr(raw, "__type_params__", ())}
+    out: dict[str, Any] = {}
+    for name, size in sizes.items():
+        if name in params:
+            raise coded("EX404", TypeError(
+                f"{owner}: {name} is fixed by @expex.fn({name}={size!r}) and is also a type parameter. "
+                f"Drop it from the type parameters: a fixed size is not taken from the arguments."
+            ))
+        if type(size) is not int or size < 0:
+            raise coded("EX404", TypeError(
+                f"@expex.fn got {name}={size!r}: a fixed size is a non-negative int, e.g. {name}=6."
+            ))
+        out[name] = sym.fixed(name, size)
+    return out
+
+
 def _settled(out: Any) -> Any:
     """A call's result for a caller that does not rebind the arguments the call edited."""
     return out.settled() if type(out) is flow.Edited else out
@@ -163,9 +182,9 @@ def _names_in_code(code: Any) -> set[str]:
     return out
 
 
-def _reject_unused_sizes(raw: Callable[..., Any]) -> None:
-    """EX412: a type parameter used neither in the signature nor in the body."""
-    declared = [tp.__name__ for tp in getattr(raw, "__type_params__", ())]
+def _reject_unused_sizes(raw: Callable[..., Any], fixed: dict[str, Any]) -> None:
+    """EX412: a type parameter or fixed size used neither in the signature nor in the body."""
+    declared = [tp.__name__ for tp in getattr(raw, "__type_params__", ())] + list(fixed)
     code = getattr(raw, "__code__", None)
     if not declared or code is None:
         return
@@ -183,16 +202,17 @@ def _reject_unused_sizes(raw: Callable[..., Any]) -> None:
             return
         used |= {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
     if unused := [n for n in declared if n not in used]:
+        how = "a type parameter" if unused[0] not in fixed else f"fixed by @expex.fn({unused[0]}=...)"
         raise coded("EX412", TypeError(
-            f"{getattr(raw, '__qualname__', raw)}: the size {unused[0]} is declared (a type parameter) but never used, "
+            f"{getattr(raw, '__qualname__', raw)}: the size {unused[0]} is declared ({how}) but never used, "
             f"neither in the signature nor in the body. Remove it, or use it."
         ))
 
 
-def _annotations(raw: Callable[..., Any], localns: dict[str, Any]) -> dict[str, Any]:
+def _annotations(raw: Callable[..., Any], localns: dict[str, Any], fast: bool = True) -> dict[str, Any]:
     try:
-        anns = inspect.get_annotations(raw, eval_str=True)
-        if not any(isinstance(v, str) for v in anns.values()):  # e.g. quoted twice
+        anns = inspect.get_annotations(raw, eval_str=True) if fast else {}
+        if fast and not any(isinstance(v, str) for v in anns.values()):  # e.g. quoted twice
             return anns
     except Exception:
         pass
@@ -203,7 +223,7 @@ def _annotations(raw: Callable[..., Any], localns: dict[str, Any]) -> dict[str, 
     glb = getattr(raw, "__globals__", {})
     loc = _scope(raw, localns)
     params = list(sym.signature(raw).parameters)
-    for k, v in sym.texts(raw).items():
+    for k, v in sym.texts(raw, as_text=not fast).items():  # fixed sizes shadow globals: read the text
         if isinstance(v, str):
             try:
                 v = sym.evaluate(v, glb, loc, params)
@@ -223,10 +243,15 @@ class Fn(Generic[P, R]):
         in_prover: bool = True,
         rewrite_control_flow: bool | None = None,
         examples: dict[str, Any] | None = None,
+        sizes: dict[str, int] | None = None,
     ):
         functools.update_wrapper(self, raw)
         self.raw = raw
-        _reject_unused_sizes(raw)
+        #: ``@expex.fn(Rows=6)``: sizes fixed by the decorator, as ``Dim`` classes.
+        self.fixed = _fixed_dims(raw, sizes or {})
+        if self.fixed:
+            raw.__expex_fixed__ = self.fixed  # type: ignore[attr-defined]  # read by the converter
+        _reject_unused_sizes(raw, self.fixed)
         #: Set by ``@expex.random``: the function gets an implicit PRNG key.
         self.random = False
         #: ``@expex.fn(vectorize=...)``: whether a call maps over extra leading axes of its
@@ -254,6 +279,12 @@ class Fn(Generic[P, R]):
         self._returns_self = str(getattr(self._impl, "__expex_self__", None)).startswith("only")
         #: It edits its parameters: a converted caller that passes variables rebinds them.
         self._inout = bool(getattr(self._impl, "__expex_inout__", False))
+        if not self.converted and (used := sorted(set(self.fixed) & set(getattr(getattr(raw, "__code__", None), "co_names", ())))):
+            raise coded("EX404", TypeError(
+                f"{getattr(raw, '__qualname__', raw)}: the body uses the fixed size {used[0]}, which only a "
+                f"converted body can see ({self.convert_note}). Use a module-level size instead: "
+                f"class {used[0]}(Dim, size={self.fixed[used[0]].size})."
+            ))
         #: The body uses sizes by name (or annotated locals): it needs this call's sizes.
         self._needs_sizes = bool(getattr(self._impl, "__expex_sizes__", 0))
         self.name: str = getattr(raw, "__qualname__", getattr(raw, "__name__", repr(raw)))
@@ -290,9 +321,10 @@ class Fn(Generic[P, R]):
         # sizes defined in the body (H = heads) are names in the annotations
         defined = getattr(self._impl, "__expex_defs__", {})
         self._localns.update({n: typing.TypeVar(n) for n in defined})  # type: ignore[misc]  # pyright: ignore[reportGeneralTypeIssues]
+        self._localns.update(self.fixed)
         sym.reject_slices(raw)  # f32[R:6], an old spelling of def f[R = 6]
         sym.fixed_params(raw)  # def f[R = 6]: a default or bound that is not a size raises here
-        anns = _annotations(raw, self._localns)
+        anns = _annotations(raw, self._localns, fast=not self.fixed)
         # Annotations that could not be evaluated yet (a forward reference to the
         # class being defined, say) are retried at the first call.
         self._pending = {
@@ -441,7 +473,7 @@ class Fn(Generic[P, R]):
         if self._pending:
             scope = _scope(self.raw, self._localns, owner)
             glb = getattr(self.raw, "__globals__", {})
-            for k, text in sym.texts(self.raw).items():
+            for k, text in sym.texts(self.raw, as_text=bool(self.fixed)).items():
                 if k not in self._pending:
                     continue
                 try:

@@ -32,6 +32,7 @@ def fn(
     examples: dict[str, Any] | None = None,
     in_prover: bool = True,
     rewrite_control_flow: bool | None = None,
+    **sizes: int,
 ) -> Callable[[Callable[P, R]], Fn[P, R]]: ...
 def fn(
     f: Any = None,
@@ -45,15 +46,18 @@ def fn(
     examples: dict[str, Any] | None = None,
     in_prover: bool = True,
     rewrite_control_flow: bool | None = None,
+    **sizes: int,
 ) -> Any:
     """Make a function's shape annotations real."""
     def wrap(raw: Callable[..., Any]) -> Fn[Any, Any]:
         flags: dict[str, Any] = {}
+        fixed = sizes
         if isinstance(raw, Fn):
             flags = {"random": raw.random, "auto_vectorize": raw.auto_vectorize, "jit": raw.jit, "donate": raw.donate}
+            fixed = {**{k: d.size for k, d in raw.fixed.items()}, **sizes}
             REGISTRY.discard(raw)
             raw = raw.raw
-        out = Fn(raw, in_prover=in_prover, rewrite_control_flow=rewrite_control_flow, examples=examples)
+        out = Fn(raw, in_prover=in_prover, rewrite_control_flow=rewrite_control_flow, examples=examples, sizes=fixed)
         vars(out).update(flags)
         if random:
             out.random = True

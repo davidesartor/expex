@@ -141,11 +141,12 @@ def signature(f: Any) -> inspect.Signature:
         return inspect.signature(f, annotation_format=annotationlib.Format.STRING)  # type: ignore[call-arg]
 
 
-def texts(obj: Any) -> dict[str, Any]:
-    """An object's annotations, as values where Python can evaluate them, else as text."""
+def texts(obj: Any, as_text: bool = False) -> dict[str, Any]:
+    """An object's annotations, as values where Python can evaluate them (unless ``as_text``), else as text."""
     reject_slices(obj)
     try:
-        return dict(inspect.get_annotations(obj))
+        if not as_text:
+            return dict(inspect.get_annotations(obj))
     except Exception:
         pass
     try:  # Python 3.14: an annotation could not be evaluated; ask for the source text
@@ -158,6 +159,10 @@ def texts(obj: Any) -> dict[str, Any]:
 
 def _sym_of(name: str, v: Any) -> Any:
     """A type parameter as a :class:`Sym` (with its size if it is fixed); anything else as is."""
+    from .types import Dim
+
+    if isinstance(v, type) and issubclass(v, Dim) and v.size is not None:  # @fn(Rows=6): Rows + 1
+        return Sym(name, is_dim=True, size=v.size)
     if not isinstance(v, typing.TypeVar):
         return v
     try:

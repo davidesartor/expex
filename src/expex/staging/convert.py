@@ -1559,6 +1559,8 @@ def convert(raw: Callable[..., Any]) -> Callable[..., Any]:
     if n_locals:  # local annotations may name the function's type parameters
         for tp in getattr(raw, "__type_params__", ()):
             cells.setdefault(tp.__name__, types.CellType(tp))
+    for name, dim in getattr(raw, "__expex_fixed__", {}).items():  # @fn(Rows=6): Rows in the body
+        cells.setdefault(name, types.CellType(dim))
     pre: list[ast.stmt] = [
         ast.Assign(targets=[_name(v, store=True)], value=ast.Constant(None)) for v in cells
     ]

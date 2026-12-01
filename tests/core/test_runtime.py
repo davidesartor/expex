@@ -217,6 +217,13 @@ def test_derived_dim_solved_from_input():
         half(jnp.ones(7))
 
 
+def test_derived_dim_keyword_is_rejected():
+    with pytest.raises(TypeError, match="a fixed size is a non-negative int"):
+
+        @fn(U="T + 1")
+        def f[T](x: f32[T]) -> f32[T]: ...
+
+
 def test_an_unused_type_parameter_raises():
     def f[N, M](x: f32[N]) -> f32[N]:
         return x

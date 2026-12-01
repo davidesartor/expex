@@ -371,6 +371,7 @@ def einsum_spellings(raw: Any) -> tuple[dict[str, str], set[str]]:
 def axis_names(raw: Any, fdef: ast.FunctionDef) -> set[str]:
     """Names that stand for axes in ``raw``: type parameters (fixed ones too), ``Dim`` classes."""
     out = {tp.__name__ for tp in getattr(raw, "__type_params__", ())}
+    out |= set(getattr(raw, "__expex_fixed__", {}))  # @fn(Rows=6)
     code = raw.__code__
     for name, cell in zip(code.co_freevars, raw.__closure__ or ()):
         try:
