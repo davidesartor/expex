@@ -1,26 +1,26 @@
-"""The decorators and their options: ``@fn``, ``@jit``, ``@vectorize``, ``@random``, ``@remat``.
+"""``@expex.fn`` and its options.
 
-``fn`` makes an :class:`~expex.function.Fn`; ``vectorize`` and ``random`` set
-its flags (on a copy), so they stack in any order; ``jit`` and ``remat`` wrap
-it in ``jax.jit`` / ``jax.checkpoint`` with the static arguments read from the
-signature. ``jit(donate="auto")`` donates what each call site reassigns.
+``fn`` makes an :class:`~expex.function.Fn`. ``vectorize`` and ``random`` are
+flags the ``Fn`` reads on every call, ``compute`` wraps its body
+(``precision.py``); ``remat`` and ``jit`` wrap it, in that order, in
+``jax.checkpoint`` and ``jax.jit`` with the static arguments read from the
+signature (:func:`wrap`, which ``f.vectorize`` goes through too, and
+``expex.shard`` reuses). ``jit=True, donate="auto"`` donates what each call site
+reassigns (:class:`_AutoDonate`).
 """
 
 import ast
-import copy
 import functools
 import inspect
 import linecache
 import sys
-from collections.abc import Iterator, Mapping
 from typing import Any, Callable, overload
 
 import jax
 
-from . import keys, precision
+from . import batching, keys, precision
 from .annotations.errors import coded
-from .annotations.spec import StaticSpec
-from .function import REGISTRY, BoundCompiled, Fn, P, Param, R, unwrap
+from .function import REGISTRY, BoundCompiled, Fn, P, R, static_argnames
 
 
 @overload
@@ -71,7 +71,10 @@ def fn(
     the body runs, and assumed by the prover.
 
     ``jit``
-        Compile, as :func:`expex.jit`: static arguments read from the signature.
+        Compile with ``jax.jit``. Parameters annotated with plain Python types
+        (``int``, ``bool``, ``str``, tuples, callables, enums, ...) and
+        ``Static[...]`` are static; arrays and ``float`` / ``complex`` numbers are
+        traced, so a new learning rate does not recompile.
     ``vectorize``
         Whether a call whose arguments have extra leading axes (beyond their
         annotations) maps over them, as ``f.vectorize(...)`` does. On by default
@@ -79,10 +82,16 @@ def fn(
         which map only with ``True`` or an explicitly set ``expex.config.vectorize``;
         ``False`` makes such a call a ``ShapeError``.
     ``random``
-        An implicit PRNG key, ``expex.key()``, as :func:`expex.random`.
+        An implicit PRNG key: ``expex.key()`` inside is fresh on every call,
+        drawn from the global key (``expex.seed``) or the enclosing
+        ``with expex.seed(key):`` block. ``key=`` chooses it, and is needed under
+        plain ``jax.jit``; with ``jit=True`` a fresh key is drawn outside the
+        compiled code on every call. Under ``f.vectorize`` (or a mapped call)
+        each element gets its own key.
     ``remat``
-        Gradient checkpointing, as :func:`expex.remat`: ``True``, or a policy
-        (``"dots"``, ``"dots_no_batch"``, ``"everything"`` or a JAX policy).
+        Gradient checkpointing (``jax.checkpoint``, static arguments as for
+        ``jit``): ``True``, or a policy (``"dots"``, ``"dots_no_batch"``,
+        ``"everything"``, ``"nothing"`` or a ``jax.checkpoint_policies`` one).
     ``donate``
         With ``jit``: parameters whose buffers the call may reuse, e.g. the
         state of a training step. ``"auto"`` donates what each call site
@@ -102,8 +111,10 @@ def fn(
         bool arrays and keys are left alone. Overrides the struct's setting
         (``@expex.struct(compute=...)``) and ``expex.config.compute``.
 
-    Combine with :func:`vectorize`, :func:`random` and :func:`jit`, and with JAX's
-    own transformations.
+    With ``jit`` or ``remat`` the result is the wrapped function, whose
+    ``__wrapped__`` is the ``Fn`` and whose ``.vectorize`` is wrapped alike.
+    ``expex.explain(f)`` shows the options in effect. JAX's own
+    transformations work on the result too.
     """
     hints = {
         "checked": "use `with expex.config(checked=False):`",
@@ -115,15 +126,26 @@ def fn(
             k, f"write the size in the annotation instead, e.g. -> f32[{v}] in place of {k}"
         )
         raise coded("EX801", TypeError(f"@expex.fn got {k}={v!r}: {hint}."))
+    if donate and not jit:
+        raise coded("EX801", TypeError("@expex.fn(donate=...) only applies with jit=True"))
+    if isinstance(remat, str) and remat not in _POLICIES:
+        raise coded("EX801", ValueError(f"remat must be True, a JAX policy or one of {sorted(_POLICIES)}, not {remat!r}"))
 
-    def wrap(raw: Callable[..., Any]) -> Fn[Any, Any]:
+    def make(raw: Callable[..., Any]) -> Any:
         flags: dict[str, bool | None] = {}
         own = compute
-        if isinstance(raw, Fn):
+        if isinstance(raw, Fn):  # @fn(...) over @fn: a new Fn with the options of both
             flags = {"random": raw.random, "auto_vectorize": raw.auto_vectorize}
             own = raw.compute if own is None else own
             REGISTRY.discard(raw)
             raw = raw.raw
+        elif (random or vectorize) and hasattr(raw, "__wrapped__"):
+            option = "random=True" if random else "vectorize=True"
+            raise coded("EX802", TypeError(
+                f"@expex.fn({option}) must go under @jax.jit / @jax.checkpoint (inside it would be "
+                f"compiled once and repeat): put @expex.fn directly on the function, with "
+                f"jit=True or remat=..., which handle random functions."
+            ))
         out = Fn(raw, prove=prove, convert=convert, examples=examples)
         vars(out).update(flags)
         if own is not None:
@@ -132,149 +154,55 @@ def fn(
             out.random = True
         if vectorize is not None:
             out.auto_vectorize = vectorize
-        result: Any = out
-        if remat:
-            result = _remat(out, remat)
-        if jit:
-            how = donate if donate == "auto" else (donate,) if isinstance(donate, str) else tuple(donate)
-            result = _jit(result, donate_argnames=how)
-        elif donate:
-            raise coded("EX801", TypeError("@expex.fn(donate=...) only applies with jit=True"))
-        return result
+        if not (jit or remat):
+            return out
+        out.jit, out.remat, out.donate = jit, remat, donate
+        return wrap(out, jit=jit, remat=remat, donate=donate)
 
     if f is not None:
-        return wrap(f)
-    return wrap
+        return make(f)
+    return make
 
 
-def _flagged(f: Any, flag: str) -> Any:
-    if isinstance(f, (staticmethod, classmethod)):
-        return type(f)(_flagged(f.__func__, flag))
-    if not isinstance(f, Fn) and hasattr(f, "__wrapped__"):
-        deco = "@expex.random" if flag == "random" else "@expex.vectorize"
-        raise coded("EX802", TypeError(
-            f"{deco} must go under @jax.jit / @jax.checkpoint (inside it would be "
-            f"compiled once and repeat): put it directly on the @expex.fn function, or use "
-            f"@expex.jit, which handles random functions."
-        ))
-    if isinstance(f, Fn):
-        g = copy.copy(f)
-        g.params = {k: Param(p.name, p.spec, p.kind, p.default) for k, p in f.params.items()}
-        g._declared = set(f._declared)
-        g.examples = dict(f.examples)
-        if g.compute is not None:  # the cast wraps the body of this copy, not of f
-            precision.install(g, g.compute)
-        REGISTRY.discard(f)
-    else:
-        g = fn(f)
-    setattr(g, flag, True)
-    REGISTRY.add(g)
-    return g
+def wrap(g: Fn[Any, Any], *, jit: bool, remat: Any = False, donate: str | tuple[str, ...] = ()) -> Any:
+    """``g`` (and ``g.vectorize``) in ``jax.checkpoint`` and ``jax.jit``, with the static arguments of the signature.
 
-
-def vectorize(f: Callable[P, R], /) -> Fn[P, R]:
-    """Map plain calls over extra leading batch axes, as ``f.vectorize(...)`` does.
-
-    ::
-
-        @expex.vectorize
-        def norm[D](x: f32[D]) -> f32: ...
-
-        norm(jnp.ones((8, 3, 5)))   # f32[8, 3]
-
-    Every ``@fn`` does this already unless ``expex.config.vectorize`` is off;
-    this decorator (like ``@expex.fn(vectorize=True)``) keeps it on for this
-    function regardless. Arguments without extra axes are shared by every
-    element. A plain function is wrapped with :func:`fn` first.
+    The result's ``.vectorize`` is ``g.vectorize`` wrapped the same way (never
+    donated). A random ``g`` gets a fresh key per call, drawn outside the
+    wrappers (``keys.draw``), unless ``key=`` is given.
     """
-    return _flagged(f, "auto_vectorize")
-
-
-def jit(f: Callable[P, R] | None = None, /, **options: Any) -> Any:
-    """``jax.jit``, with the static arguments read from the signature.
-
-    ::
-
-        @expex.jit
-        def tile[N, K](x: f32[N], n: int) -> f32[K]: ...    # n is static
-
-    Parameters annotated with plain Python types (``int``, ``bool``, ``str``,
-    tuples, callables, enums, ...) and ``Static[...]`` are static; arrays and
-    ``float`` / ``complex`` numbers are traced, so a new learning rate does not
-    recompile. A ``@expex.random`` function draws a fresh key outside the compiled
-    code on every call, unless ``key=`` is given. Other options go to ``jax.jit``.
-    A plain function is wrapped with :func:`fn` first.
-    """
-    if f is None:
-        return lambda g: jit(g, **options)
-    if isinstance(f, (staticmethod, classmethod)):
-        return type(f)(jit(f.__func__, **options))
-    if not isinstance(unwrap(f), Fn):
-        f = fn(f)
-    g: Any = unwrap(f)
-    static = static_argnames(g)
-    given = options.pop("static_argnames", ())
-    static += [given] if isinstance(given, str) else list(given)
-    static_names = tuple(dict.fromkeys(static))
-    if options.get("donate_argnames") == "auto":
-        options.pop("donate_argnames")
-        compiled: Any = _AutoDonate(f, g, static_names, options)
-    else:
-        compiled = jax.jit(f, static_argnames=static_names, **options)
-    vectorized = jax.jit(_vectorizer(g), static_argnames=static_names, **{k: v for k, v in options.items() if k != "donate_argnames"})
+    static = tuple(static_argnames(g))
+    call: Any = g
+    vec: Any = batching.mapped(g)
+    if remat:
+        policy = None if remat is True else _POLICIES.get(remat, remat) if isinstance(remat, str) else remat
+        call, vec = _remat(call, g, static, policy), _remat(vec, g, static, policy)
+    if jit:
+        if donate == "auto":
+            call = _AutoDonate(call, g, static)
+        else:
+            names = (donate,) if isinstance(donate, str) else tuple(donate)
+            call = jax.jit(call, static_argnames=static, donate_argnames=names)
+        vec = jax.jit(vec, static_argnames=static)
     if g.random:
-        compiled, vectorized = _fresh_key(compiled, g), _fresh_key(vectorized, g)
-    # the Fn's API on the compiled function: f.vectorize(...) compiled too, f.flow, f.info(), f.check()
-    compiled.vectorize, compiled.flow, compiled.info, compiled.check = vectorized, _Flow(g), g.info, g.check
-    return compiled
-
-
-def _vectorizer(g: Fn[Any, Any]) -> Callable[..., Any]:
-    """``g.vectorize``, as a function with ``g``'s signature (for ``jax.jit``)."""
-
-    def vectorize(*args: Any, **kwargs: Any) -> Any:
-        __tracebackhide__ = True
-        return g.vectorize(*args, **kwargs)
-
-    vectorize.__signature__ = g._sig  # type: ignore[attr-defined]
-    vectorize.__qualname__ = f"{g.name}.vectorize"
-    return vectorize
+        call, vec = _fresh_key(call, g), _fresh_key(vec, g)
+    call.vectorize = vec
+    return call
 
 
 def _fresh_key(compiled: Any, g: Fn[Any, Any]) -> Any:
-    """A compiled random function that draws a fresh key outside the compiled code, unless given one."""
+    """A wrapped random function that draws a fresh key outside the wrappers, unless given one."""
 
     @functools.wraps(compiled)
     def call(*args: Any, **kwargs: Any) -> Any:
         __tracebackhide__ = True
-        if "key" not in kwargs and "key" not in g.params:
-            kwargs["key"] = keys.fresh(f"{g.name}()")
-        return compiled(*args, **kwargs)
+        return compiled(*args, **keys.draw(g, kwargs))
 
     return call
 
 
-class _Flow(Mapping[int, str]):
-    """``f.flow`` of a compiled ``f``: read from the ``Fn`` whenever it is used."""
-
-    def __init__(self, g: Fn[Any, Any]):
-        self.g = g
-
-    def __getitem__(self, line: int) -> str:
-        return self.g.flow[line]
-
-    def __iter__(self) -> Iterator[int]:
-        return iter(self.g.flow)
-
-    def __len__(self) -> int:
-        return len(self.g.flow)
-
-    def __repr__(self) -> str:
-        return repr(self.g.flow)
-
-
 class CompiledMethod:
-    """A compiled method of a struct: ``model.step(...)`` and ``model.step.vectorize(...)`` bound alike."""
+    """A wrapped method of a struct: ``model.step(...)`` and ``model.step.vectorize(...)`` bound alike."""
 
     def __init__(self, compiled: Any):
         self.compiled = self.__wrapped__ = compiled
@@ -282,18 +210,6 @@ class CompiledMethod:
 
     def __get__(self, obj: Any, cls: Any = None) -> Any:
         return self.compiled if obj is None else BoundCompiled(self.compiled, obj)
-
-
-#: ``jit``, for ``fn``, whose option of that name hides it.
-_jit = jit
-
-
-def static_argnames(g: Any) -> list[str]:
-    """Parameters that must be static: plain Python types and Static[...], not float/complex."""
-    return [
-        n for n, p in g.params.items()
-        if isinstance(p.spec, StaticSpec) and (p.spec.explicit or p.spec.inner not in (float, complex))
-    ]  # fmt: skip
 
 
 _POLICIES = {
@@ -304,42 +220,24 @@ _POLICIES = {
 }
 
 
-def remat(f: Any = None, /, *, policy: Any = None) -> Any:
-    """Gradient checkpointing (``jax.checkpoint``) that knows the static arguments.
-
-    In the backward pass, recompute this function's intermediates instead of
-    storing them. ``policy`` chooses what is kept anyway: ``"dots"`` (matrix
-    products), ``"dots_no_batch"``, ``"everything"``, or a
-    ``jax.checkpoint_policies`` policy. Arguments with plain Python types stay
-    Python values, as under :func:`jit`.
-    """
-    if f is None:
-        return lambda g: remat(g, policy=policy)
-    if isinstance(f, (staticmethod, classmethod)):
-        return type(f)(remat(f.__func__, policy=policy))
-    return _remat(f if isinstance(unwrap(f), Fn) else fn(f), True if policy is None else policy)
-
-
-def _remat(f: Any, how: Any) -> Any:
-    g: Any = unwrap(f)
-    if isinstance(how, str) and how not in _POLICIES:
-        raise coded("EX801", ValueError(f"remat must be True, a JAX policy or one of {sorted(_POLICIES)}, not {how!r}"))
-    policy = None if how is True else _POLICIES.get(how, how) if isinstance(how, str) else how
-    static = set(static_argnames(g))
+def _remat(f: Any, g: Fn[Any, Any], static: tuple[str, ...], policy: Any) -> Any:
+    """``jax.checkpoint`` of ``f`` (with ``g``'s signature), its static arguments kept as Python values."""
     sig = g._sig
+    loose_key = g.random and "key" not in g.params
 
     @functools.wraps(f)
     def call(*args: Any, **kwargs: Any) -> Any:
         __tracebackhide__ = True
+        extra = {"key": kwargs.pop("key")} if loose_key and "key" in kwargs else {}
         ba = sig.bind(*args, **kwargs)
         fixed = {n: v for n, v in ba.arguments.items() if n in static}
         dyn = {n: v for n, v in ba.arguments.items() if n not in static}
 
-        def body(dyn: dict[str, Any]) -> Any:
+        def body(dyn: dict[str, Any], extra: dict[str, Any]) -> Any:
             b = inspect.BoundArguments(sig, {n: fixed[n] if n in fixed else dyn[n] for n in ba.arguments})  # type: ignore[arg-type]
-            return f(*b.args, **b.kwargs)
+            return f(*b.args, **b.kwargs, **extra)
 
-        return jax.checkpoint(body, policy=policy)(dyn)
+        return jax.checkpoint(body, policy=policy)(dyn, extra)
 
     call.__signature__ = sig  # type: ignore[attr-defined]
     return call
@@ -371,8 +269,8 @@ class _AutoDonate:
     detected; reusing a donated array afterwards raises JAX's "deleted" error.
     """
 
-    def __init__(self, f: Any, g: Any, static: tuple[str, ...], options: dict[str, Any]):
-        self.f, self.static, self.options = f, static, options
+    def __init__(self, f: Any, g: Any, static: tuple[str, ...]):
+        self.f, self.static = f, static
         self.names = [n for n in g._sig.parameters]
         self.compiled: dict[tuple[str, ...], Any] = {}
         self.plain = self._variant(())
@@ -382,9 +280,7 @@ class _AutoDonate:
 
     def _variant(self, donate: tuple[str, ...]) -> Any:
         if donate not in self.compiled:
-            self.compiled[donate] = jax.jit(
-                self.f, static_argnames=self.static, donate_argnames=donate, **self.options
-            )
+            self.compiled[donate] = jax.jit(self.f, static_argnames=self.static, donate_argnames=donate)
         return self.compiled[donate]
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
@@ -451,24 +347,3 @@ def _reassigned(frame: Any) -> tuple[tuple[int, ...], tuple[str, ...]]:
         )
         return positions, keywords
     return (), ()
-
-
-def random(f: Callable[P, R], /) -> Fn[P, R]:
-    """Give a function an implicit PRNG key: ``expex.key()`` inside it is fresh on every call.
-
-    Each call draws a new key from the global key (``expex.seed``) or from the
-    enclosing ``with expex.rng(key):`` block. Pass ``key=`` to choose it, which is
-    required under ``jax.jit`` (the global key is Python state and would be
-    frozen into the compiled function)::
-
-        @expex.random
-        @expex.fn
-        def noisy[N](x: f32[N]) -> f32[N]:
-            return x + jr.normal(expex.key(), x.shape)
-
-        noisy(x)                                    # a new draw every time
-        jax.jit(noisy)(x, key=jr.key(0))            # compiled: pass the key
-
-    Under ``f.vectorize(...)`` each element gets its own key.
-    """
-    return _flagged(f, "random")

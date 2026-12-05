@@ -403,7 +403,7 @@ def trace(f: Fn[Any, Any], fixed: dict[str, Any], abstract: list[str], ctx: Size
         for n, v in ctx.dims.items():
             env.dims[n] = v
             env.origin[n] = "the declared inputs"
-        with keys.rng(lv[-1]):
+        with keys.seed(lv[-1]):
             f._run(ba.args, ba.kwargs, env, force=True)
         return ()
 
@@ -558,7 +558,7 @@ def keyed(
     def run(key: Any, *a: Any, **k: Any) -> Any:
         if key is None:
             return g(*a, **k)
-        with keys.rng(key):
+        with keys.seed(key):
             return g(*a, **k)
 
     return run, args, kwargs

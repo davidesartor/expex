@@ -1,6 +1,6 @@
 """``Fn``: a function whose signature is read, checked on every call and put to work.
 
-An ``Fn`` (made by the decorators in ``decorators.py``) parses its annotations
+An ``Fn`` (made by ``@expex.fn``, in ``decorators.py``) parses its annotations
 into specs once. A call goes ``__call__`` → ``_direct`` → ``_run`` (opens a
 key scope if random) → ``_run_checked`` (through ``CALL_HOOK`` when a tool
 installed one) → ``_checked``, which matches the arguments, runs the converted
@@ -18,7 +18,7 @@ import os
 import types
 import typing
 import weakref
-from typing import TYPE_CHECKING, Any, Callable, Concatenate, Generic, ParamSpec, TypeVar, overload
+from typing import Any, Callable, Concatenate, Generic, ParamSpec, TypeVar, overload
 
 import jax
 import numpy as np
@@ -34,9 +34,6 @@ from .annotations.spec import ArraySpec, KeySpec, OpaqueSpec, Spec, StaticSpec, 
 from .staging import flow, ops
 from .staging.convert import NotConverted
 from .staging.convert import convert as _convert
-
-if TYPE_CHECKING:
-    from .tools.prove import Report
 
 _BatchTracer: Any = ()
 try:  # private, but there is no public way to ask "is this value being vmapped?"
@@ -89,6 +86,11 @@ class Config:
         #: Mixed precision for every ``@fn`` without a setting of its own (``jnp.bfloat16``,
         #: or a name): float inputs cast to it, float results back to their declared dtype.
         self.compute: Any = os.environ.get("EXPEX_COMPUTE") or None
+        #: Shape errors also show the function's full signature and where it was defined.
+        self.verbose: bool = os.environ.get("EXPEX_VERBOSE", "0") not in ("0", "false", "")
+        #: A directory where compiled programs are kept across runs (JAX's persistent
+        #: compilation cache), applied when set; None leaves JAX's setting alone.
+        self.compile_cache: str | None = os.environ.get("EXPEX_COMPILE_CACHE") or None
 
     #: Whether ``vectorize`` was set explicitly (see ``Fn._auto``): kept off the
     #: instance, so it is not a setting.
@@ -97,6 +99,8 @@ class Config:
     def __setattr__(self, name: str, value: Any) -> None:
         if name == "vectorize" and "vectorize" in vars(self):  # set after __init__: explicit
             Config._vectorize_set = True
+        if name == "compile_cache":
+            _use_compile_cache(value)
         object.__setattr__(self, name, value)
 
     def __call__(self, **changes: Any) -> "_Scoped":
@@ -122,27 +126,33 @@ class _Scoped:
         vars(self.cfg).update(self.changes)
         if "vectorize" in self.changes:
             Config._vectorize_set = True
+        if "compile_cache" in self.changes:
+            _use_compile_cache(self.changes["compile_cache"])
         return self.cfg
 
     def __exit__(self, *exc: Any) -> None:
         vars(self.cfg).update(self.saved)
         Config._vectorize_set = self.was_set
+        if "compile_cache" in self.changes:
+            _use_compile_cache(self.saved["compile_cache"])
+
+
+def _use_compile_cache(path: Any) -> None:
+    """``config.compile_cache = path``: JAX's persistent compilation cache, in ``path``.
+
+    Programs that took at least JAX's ``jax_persistent_cache_min_compile_time_secs``
+    (1 s by default) to compile are kept. None turns it off.
+    """
+    if path is not None:
+        path = os.path.abspath(os.path.expanduser(os.fspath(path)))
+        os.makedirs(path, exist_ok=True)
+    jax.config.update("jax_compilation_cache_dir", path)
 
 
 config = Config()
+if config.compile_cache is not None:  # EXPEX_COMPILE_CACHE
+    _use_compile_cache(config.compile_cache)
 
-def compile_cache(path: str = "~/.cache/expex", min_compile_seconds: float = 1.0) -> str:
-    """Keep compiled functions on disk, so later runs of a program skip compilation.
-
-    Turns on JAX's persistent compilation cache in ``path``. Only functions that
-    took at least ``min_compile_seconds`` to compile are stored. Returns the
-    directory used.
-    """
-    path = os.path.abspath(os.path.expanduser(path))
-    os.makedirs(path, exist_ok=True)
-    jax.config.update("jax_compilation_cache_dir", path)
-    jax.config.update("jax_persistent_cache_min_compile_time_secs", float(min_compile_seconds))
-    return path
 
 #: Every live ``Fn``; used by the prover to find functions to check.
 REGISTRY: "weakref.WeakSet[Fn[Any, Any]]" = weakref.WeakSet()
@@ -211,6 +221,11 @@ class Fn(Generic[P, R]):
 
     #: ``@expex.fn(compute=...)``: the dtype the body computes in (see ``precision.py``).
     compute: Any = None
+    #: ``@expex.fn(jit=..., remat=..., donate=...)``, as given: the wrappers ``fn`` returned
+    #: around this ``Fn`` (see ``decorators.py``), for ``expex.explain``.
+    jit: bool = False
+    remat: Any = False
+    donate: str | tuple[str, ...] = ()
 
     def __init__(
         self,
@@ -222,7 +237,7 @@ class Fn(Generic[P, R]):
     ):
         functools.update_wrapper(self, raw)
         self.raw = raw
-        #: Set by ``@expex.random``: the function gets an implicit PRNG key.
+        #: ``@expex.fn(random=True)``: the function gets an implicit PRNG key.
         self.random = False
         #: ``@expex.fn(vectorize=...)``: whether a call maps over extra leading axes of its
         #: arguments by itself. None follows ``expex.config.vectorize`` (on by default),
@@ -771,8 +786,7 @@ class Fn(Generic[P, R]):
             if not ok:
                 binds = ", ".join(f"{n}={env.dims[n]}" for n in sorted(w.names))
                 raise coded("EX104", ShapeError(
-                    f"{self.name}(): constraint `{w}` is violated ({binds}).\n\n"
-                    f"    {self.signature}\n    defined at {self.location}"
+                    f"{self.name}(): constraint `{w}` is violated ({binds})." + messages.verbose(self)
                 ))
 
     # ---------------------------------------------------------------- errors
@@ -859,9 +873,11 @@ class Fn(Generic[P, R]):
         gains the batch axes in front. A single PRNG key is split into one key
         per batch element, so examples do not share randomness.
 
-        A plain call does the same by itself when extra leading axes are all
-        that keep the arguments from matching, except on ``self``: this maps
-        over a batch of models too, and works with ``vectorize=False``.
+        A plain call does the same by itself, so this is needed only when
+        ``self`` is batched (a batch of models or states: ``state.step.vectorize(a)``,
+        which a plain call never maps over), or when automatic mapping is off
+        (``vectorize=False``, ``expex.config.vectorize = False``, or a function
+        annotated jaxtyping's way).
         """
         __tracebackhide__ = True
         return batching.vectorize(self, args, kwargs)
@@ -880,33 +896,7 @@ class Fn(Generic[P, R]):
                 out[name] = {k: spec.walk(x, k, visit) for k, x in v.items()}
         return out
 
-    # ------------------------------------------------------------------ flow
-
-    @property
-    def flow(self) -> dict[int, str]:
-        """How each converted ``if``/``while``/``for`` last ran, by line number.
-
-        For example ``{12: "for -> lax.scan (carries h)", 15: "if -> lax.cond"}``.
-        Statements that have only run as plain Python are not listed.
-        """
-        from .staging.flow import LOG
-
-        try:
-            code = self.raw.__code__  # type: ignore[attr-defined]
-            lines, start = inspect.getsourcelines(self.raw)
-        except (OSError, TypeError, AttributeError):
-            return {}
-        out = {}
-        prefix = code.co_filename + ":"
-        for site, how in LOG.items():
-            if site.startswith(prefix):
-                try:
-                    line = int(site[len(prefix):])
-                except ValueError:
-                    continue
-                if start <= line < start + len(lines):
-                    out[line] = how
-        return dict(sorted(out.items()))
+    # ------------------------------------------------------------------ source
 
     @property
     def converted_source(self) -> str:
@@ -914,14 +904,6 @@ class Fn(Generic[P, R]):
         from .staging.convert import source
 
         return source(self.raw)
-
-    # ----------------------------------------------------------------- prove
-
-    def check(self, **examples: Any) -> "Report":
-        """Prove the declared shapes for all sizes. See :func:`expex.prove`."""
-        from .tools.prove import prove
-
-        return prove(self, examples=examples or None)
 
     # ------------------------------------------------------------------ misc
 
@@ -933,26 +915,6 @@ class Fn(Generic[P, R]):
         if obj is None:
             return self
         return BoundFn(self, obj)
-
-    def info(self) -> str:
-        """Everything expex knows about this function, as text."""
-        lines = [self.signature, f"  defined at {self.location}"]
-        opts = [k for k, v in (("vectorize", self.auto_vectorize), ("random", self.random)) if v]
-        if self.auto_vectorize is False:
-            opts.append("vectorize=False")
-        if opts:
-            lines.append("  options: " + ", ".join(opts))
-        for k, e in self.defs.items():
-            lines.append(f"  {k} = {e}")
-        for w in self.where:
-            lines.append(f"  where {w}")
-        if self.converted:
-            lines.append("  control flow: converted")
-            for line, how in self.flow.items():
-                lines.append(f"    line {line}: {how}")
-        else:
-            lines.append(f"  control flow: not converted ({self.convert_note})")
-        return "\n".join(lines)
 
     def __repr__(self) -> str:
         return f"<fn {self.signature}>"
@@ -1012,6 +974,14 @@ class BoundCompiled(functools.partial):  # type: ignore[type-arg]
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.func, name)
+
+
+def static_argnames(g: Any) -> list[str]:
+    """The parameters ``jax.jit`` must treat as static: plain Python types and ``Static[...]``, not float/complex."""
+    return [
+        n for n, p in g.params.items()
+        if isinstance(p.spec, StaticSpec) and (p.spec.explicit or p.spec.inner not in (float, complex))
+    ]  # fmt: skip
 
 
 def unwrap(f: Any) -> Any:

@@ -32,7 +32,7 @@ from jax.interpreters import batching as batching_rules
 
 from . import keys
 from .annotations.dims import describe
-from .annotations.errors import ShapeError, StageError, coded
+from .annotations.errors import ShapeError, StageError, coded, strip_see
 from .annotations.spec import KeySpec, Spec
 
 if TYPE_CHECKING:
@@ -303,7 +303,9 @@ def batch_plan(
             if auto
             else f"{f.name}{what}(): the batch axes of the arguments do not broadcast."
         )
-        raise coded("EX105", ShapeError(f"{head}\n\n{listing}\n\n    {f.signature}")) from None
+        from .annotations.messages import verbose
+
+        raise coded("EX105", ShapeError(f"{head}\n\n{listing}" + verbose(f))) from None
     return leaves, batches, bshape
 
 
@@ -318,7 +320,7 @@ def _per_element(
 
     ``e`` is the error of one element's call, about the argument at ``path``.
     """
-    lines = str(e).split("\n")
+    lines = strip_see(str(e)).split("\n")
     lines[0] = lines[0].removesuffix(".") + ", even with the extra leading axes mapped over."
     if len(lines) > 3 and lines[3].startswith("    received") and any(p == path and b for (_, _, p), b in zip(leaves, batches)):
         lines[3] += "  (one element)"
@@ -403,8 +405,7 @@ class _Compiled:
                 self.off = True
             self.seen.add(sig)
             return _UNCACHED
-        if f.random and "key" not in f.params and "key" not in kwargs:
-            kwargs = {**kwargs, "key": keys.fresh(f"{f.name}()")}  # drawn outside, as expex.jit does
+        kwargs = keys.draw(f, kwargs)  # drawn outside the compiled code, as with jit=True
         compiled = self.jits.get(settings) or self._build(f, settings)
         try:
             return compiled(*args, **kwargs)
@@ -416,19 +417,27 @@ class _Compiled:
             return _UNCACHED
 
     def _build(self, f: Fn[Any, Any], settings: Any) -> Any:
-        from .decorators import static_argnames
+        from .function import static_argnames
 
-        auto = self.auto
-
-        def mapped(*args: Any, **kwargs: Any) -> Any:
-            __tracebackhide__ = True
-            return vectorize(f, args, kwargs, auto=auto)
-
-        mapped.__signature__ = f._sig  # type: ignore[attr-defined]
-        mapped.__qualname__ = f"{f.name}.vectorize"
-        compiled = jax.jit(mapped, static_argnames=tuple(static_argnames(f)))
+        compiled = jax.jit(mapped(f, self.auto), static_argnames=tuple(static_argnames(f)))
         self.jits[settings] = compiled
         return compiled
+
+
+def mapped(f: Fn[Any, Any], auto: bool = False) -> Callable[..., Any]:
+    """``f.vectorize`` (or, with ``auto``, a plain call that maps), as a function with ``f``'s signature.
+
+    For the wrappers that need a signature to find the static arguments: ``jax.jit``,
+    ``jax.checkpoint`` (``@expex.fn(jit=True)``, ``remat=``, and the compiled eager calls above).
+    """
+
+    def vectorize_(*args: Any, **kwargs: Any) -> Any:
+        __tracebackhide__ = True
+        return vectorize(f, args, kwargs, auto=auto)
+
+    vectorize_.__signature__ = f._sig  # type: ignore[attr-defined]
+    vectorize_.__name__, vectorize_.__qualname__ = "vectorize", f"{f.name}.vectorize"
+    return vectorize_
 
 
 def _signature(f: Fn[Any, Any], args: tuple[Any, ...], kwargs: dict[str, Any], settings: Any) -> Any:

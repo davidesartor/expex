@@ -48,11 +48,11 @@ remat are JAX's own. Each module has one job:
 | `annotate.py` | `expex.annotate`: annotations for plain JAX code, read off one run on example inputs; also the source edit, diff and write helpers. |
 | `migrate.py` | `python -m expex migrate jaxtyping`: jaxtyping annotations rewritten in expex's style, with `annotate.py`'s edit, diff and write helpers. |
 | `cost.py` | `expex.cost`: FLOPs and parameters as polynomials in the sizes. |
-| `profile.py` | `expex.debug.profile`: FLOPs and bytes per source line. |
+| `profile.py` | `expex.debug.profile`: FLOPs, bytes and operations per source line; on real arguments, also the measured time and memory. |
 | `summary.py` | `expex.summary`: one row per module with parameters and FLOPs. |
 | `diff.py` | `expex.diff`: two models or checkpoints compared field by field. |
 | `watch.py` | `expex.debug.watch`: per-call output and gradient statistics, with flags. |
-| `nan.py`, `shapes.py`, `program.py` | `debug.find_nan`; `debug.shapes`; `debug.ops`, `timing`, `memory`. |
+| `nan.py`, `shapes.py` | `debug.find_nan`; `debug.shapes`. |
 | `inspect.py` | `expex.inspect`: one page with every tool's view of a model (summary, diagram, cost, watch), over one module tree. |
 | `display.py` | Notebook displays: structs, shape errors, proofs and cost estimates as HTML and text. |
 | `pages.py` | The HTML the tools write: page shell, light/dark palette, tree tables, JSON data. |
@@ -66,7 +66,9 @@ them with `batching.vectorize`.
 
 The tools that need no data (`prove`, `cost`, `profile`, `summary`, `diagram`,
 `debug.shapes`) all go through `tools/trace.py`: `resolve(target, sizes)` then
-`.trace(n)`, with lists of modules given `n` elements.
+`.trace(n)`, with lists of modules given `n` elements. On real arguments, `profile`
+and the other debugging tools trace with `keyed(f, args, kwargs)` and `with_key`; `profile`
+walks that one trace for its lines, then compiles it once to time it and read XLA's memory.
 
 Tests, one file per feature, by area: `tests/core/` (checked calls, annotations, sizes,
 staging, batching, modules, interop), `tests/tools/` (the prover, cost, summary, diagrams,

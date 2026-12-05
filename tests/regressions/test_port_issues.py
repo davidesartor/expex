@@ -98,7 +98,7 @@ def test_multi_target_subscript_assignment():
         assert (int(b[3, 4]), int(b[4, 3]), int(b[3, 3]), int(b[4, 4])) == (1, 1, 2, 3)
 
 
-# 4. debug.ops counts the program's own operations ----------------------------------------
+# 4. debug.profile counts the program's own operations ------------------------------------
 
 
 @fn
@@ -111,9 +111,8 @@ def plain_if(x: f32[3], p: f32) -> f32:
 
 
 def test_ops_has_no_key_bookkeeping():
-    report = expex.debug.ops(plain_if, jnp.ones(3), 1.0)
-    assert not any(k.startswith("random") for k, _ in report.by_op)
-    assert not any(w.startswith("<unknown>") for w, _, _ in report.by_line)
+    report = expex.debug.profile(plain_if, jnp.ones(3), 1.0, repeat=1)
+    assert report.count == sum(ln.ops for s in report.sections for ln in s.lines)  # all on the user's lines
 
 
 # 5. a size defined in the body, not in the signature -------------------------------------

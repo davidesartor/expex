@@ -78,9 +78,9 @@ if __name__ == "__main__":
     step = jax.jit(jax.value_and_grad(loss))
     value, grads = step(p, xs, xs)
     print(f"loss = {value:.4f}; the loop ran as: {rnn.flow}")
-    print("traced program:", debug.ops(loss, p, xs, xs).count, "operations")
+    print("traced program:", debug.profile(loss, p, xs, xs).count, "operations")
     plain = fn(convert=False)(rnn.raw)
-    print("without conversion:", debug.ops(plain, p, xs).count, "operations (unrolled)")
+    print("without conversion:", debug.profile(plain, p, xs).count, "operations (unrolled)")
 
     @fn
     def collatz(n: i32) -> i32:
@@ -125,5 +125,5 @@ if __name__ == "__main__":
     print(debug.find_nan(entropy, jnp.array([0.0, 200.0, -200.0])))
 
     section("7. Where the time goes")
-    print(debug.timing(loss, p, xs, xs))
+    print(debug.profile(loss, p, xs, xs))
 

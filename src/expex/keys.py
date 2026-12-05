@@ -4,13 +4,13 @@ A *key context* holds a key and a counter. ``key()`` returns
 ``fold_in(context key, counter)`` and bumps the counter, so every draw gets a
 distinct key without the user threading and splitting keys by hand.
 
-Contexts nest: a ``@expex.random`` function, each branch of a converted
+Contexts nest: a ``@expex.fn(random=True)`` function, each branch of a converted
 ``if`` and each iteration of a converted loop gets a child context derived
 from its parent, so results are the same whether the code runs eagerly, under
 ``jit``, as a ``scan`` or as a ``vmap``.
 
-The root of the chain is either an explicit ``with rng(key):`` block or the
-global key (``seed(n)``). The global key is Python state, so it may only be
+The root of the chain is either a ``with seed(key):`` block or the global
+key (``seed(n)`` called on its own). The global key is Python state, so it may only be
 consumed outside of JAX transformations; inside ``jit`` it would be baked into
 the compiled function as a constant.
 """
@@ -71,11 +71,6 @@ class _State(threading.local):
 _state = _State()
 
 
-def seed(n: int | Any = 0) -> None:
-    """Reset the global key. ``n`` is an int seed or a PRNG key."""
-    _state.root = KeyCtx(_as_key(n))
-
-
 def _as_key(k: Any) -> Any:
     if isinstance(k, int):
         return jr.key(k)
@@ -96,8 +91,8 @@ def fresh(what: str = "expex.key()") -> Any:
                 f"{what} needs a key, but the key in scope was set outside this "
                 f"jit/vmap/grad, so inside it would be a constant: a compiled function "
                 f"would draw the same numbers on every call.\n"
-                f"    - pass the key to a @expex.random function:   f(x, key=key)\n"
-                f"    - or open the scope inside the transformed function:   with expex.rng(key): ..."
+                f"    - pass the key to a random=True function:   f(x, key=key)\n"
+                f"    - or open the scope inside the transformed function:   with expex.seed(key): ..."
             ))
         return ctx.next()
     if tracing():
@@ -106,8 +101,8 @@ def fresh(what: str = "expex.key()") -> Any:
             f"in scope.\n"
             f"    The global key lives in Python, so inside a compiled function it would be "
             f"frozen into a constant and every call would draw the same numbers.\n"
-            f"    - pass the key to a @expex.random function:   f(x, key=key)\n"
-            f"    - or open a key scope inside the jitted function:   with expex.rng(key): ..."
+            f"    - pass the key to a random=True function:   f(x, key=key)\n"
+            f"    - or open a key scope inside the jitted function:   with expex.seed(key): ..."
         ))
     if _state.root is None:
         _state.root = KeyCtx(jr.key(0))
@@ -119,14 +114,38 @@ def key() -> Any:
     return fresh()
 
 
-@contextlib.contextmanager
-def rng(k: int | Any) -> Iterator[None]:
-    """Use ``k`` (a key or an int seed) as the source of keys inside the block."""
-    _state.stack.append(KeyCtx(_as_key(k)))
-    try:
-        yield
-    finally:
+class seed:
+    """Reset the global key; or, as ``with expex.seed(k):``, use ``k`` inside the block only.
+
+    ``k`` is an int seed or a PRNG key. Called on its own, every later
+    ``expex.key()`` (and every ``random=True`` function called without ``key=``)
+    draws from it. As a ``with`` block, the global key is left as it was and the
+    block draws from ``k``; inside ``jax.jit``, give it a traced key.
+    """
+
+    __slots__ = ("_ctx", "_saved")
+
+    def __init__(self, k: int | Any = 0) -> None:
+        self._ctx = KeyCtx(_as_key(k))
+        self._saved = _state.root
+        _state.root = self._ctx
+
+    def __enter__(self) -> None:
+        _state.root = self._saved  # a block: the global key is not changed after all
+        _state.stack.append(self._ctx)
+
+    def __exit__(self, *exc: Any) -> None:
         _state.stack.pop()
+
+
+def draw(f: Any, kwargs: dict[str, Any]) -> dict[str, Any]:
+    """``kwargs`` with a fresh key for a compiled call of a random function, unless one is given.
+
+    The key is drawn here, outside the compiled code, so each call gets a new one.
+    """
+    if f.random and "key" not in kwargs and "key" not in f.params:
+        return {**kwargs, "key": fresh(f"{f.name}()")}
+    return kwargs
 
 
 @contextlib.contextmanager

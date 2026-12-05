@@ -62,9 +62,7 @@ attention[B, T, D](q: f32[B, T, D], k: f32[B, T, D]) -> f32[B, T, T]   [symbolic
 |---|---|
 | `expex.debug.find_nan(f, *args)` | the first operation that made a NaN or inf, with its inputs |
 | `expex.debug.shapes(f[, *args])` | every line with its shapes, symbolic or concrete |
-| `expex.debug.memory(f, *args)` | peak memory, and which values on which lines make it up |
-| `expex.debug.timing(f, *args)` | trace, compile and run time |
-| `expex.debug.ops(f, *args)` | operations by kind and line; flags unrolled loops and big constants |
+| `expex.debug.profile(f, *args)` | FLOPs, bytes and operations per line, with the measured time and memory; flags unrolled loops and big constants ([profiles](cost-and-diagrams.md#profiles-line-by-line)) |
 | `f.info()` | everything expex knows about a function |
 | `expex.show(tree)` | a pytree as shapes: `Params(w=f32[3, 3], b=f32[3])` |
 

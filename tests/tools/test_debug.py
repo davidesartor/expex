@@ -1,4 +1,4 @@
-"""find_nan, summary and timing."""
+"""find_nan, and profile on real arguments: operations, lints, time and memory."""
 
 import pytest
 
@@ -99,10 +99,10 @@ def test_summary_counts_and_lints():
             x = jnp.sin(x) + 1
         return x
 
-    s = debug.ops(unrolled, jnp.ones(3))
-    assert s.count == 200 and dict(s.by_op)["sin"] == 100
-    assert any("unrolled" in w for w in s.warnings)
-    assert "by source line" in str(s)
+    s = debug.profile(unrolled, jnp.ones(3), repeat=1)
+    assert s.count == 200 and next(ln for ln in s.sections[0].lines if "sin" in ln.text).ops == 200
+    assert any("unrolled" in w for w in s.notes)
+    assert " 200 ops" in str(s) and "note: 200 of 200 operations" in str(s)
 
     @fn
     def staged[D](x: f32[D]) -> f32[D]:
@@ -110,8 +110,8 @@ def test_summary_counts_and_lints():
             x = jnp.sin(x) + 1
         return x
 
-    s2 = debug.ops(staged, jnp.ones(3))
-    assert s2.top_level_ops < 10 and not s2.warnings
+    s2 = debug.profile(staged, jnp.ones(3), repeat=1)
+    assert s2.count < 10 and not s2.notes
 
 
 def test_summary_flags_large_constants_and_reports_intermediates():
@@ -120,9 +120,9 @@ def test_summary_flags_large_constants_and_reports_intermediates():
     def f(x):
         return (table * x).sum()
 
-    s = debug.ops(f, 2.0)
-    assert any("captured as constants" in w for w in s.warnings)
-    assert s.largest and s.largest[0][0] == 600 * 600 * 4
+    s = debug.profile(f, 2.0, repeat=1)
+    assert any("captured as constants" in w for w in s.notes)
+    assert next(ln for ln in s.sections[0].lines if "table" in ln.text).bytes.value == 600 * 600 * 4 + 4
 
 
 def test_timing():
@@ -130,9 +130,11 @@ def test_timing():
     def f[D](x: f32[D]) -> f32[D]:
         return jnp.tanh(x) * 2
 
-    t = debug.timing(f, jnp.ones(8), repeat=3)
-    assert t.trace > 0 and t.compile > 0 and t.run > 0 and t.ops >= 2
-    assert "trace" in str(t) and "compile" in str(t)
+    t = debug.profile(f, jnp.ones(8), repeat=3)
+    assert t.time["trace"] > 0 and t.time["compile"] > 0 and t.time["run"] > 0 and t.count >= 2
+    assert t.memory["total"] == t.memory["arguments"] + t.memory["outputs"] + t.memory["temporaries"] > 0
+    assert "time   trace" in str(t) and "memory " in str(t) and "compile" in t.html()
+    assert debug.profile(f).time == {}  # symbolic sizes: nothing to run
 
     @jax.jit
     @expex.random
@@ -140,7 +142,7 @@ def test_timing():
     def r[D](x: f32[D]) -> f32[D]:
         return x + jr.normal(expex.key(), x.shape)
 
-    assert debug.timing(r, jnp.ones(8), repeat=1).ops >= 1
+    assert debug.profile(r, jnp.ones(8), repeat=1).count >= 1
 
 
 def test_debug_tools_keep_static_arguments_static():
@@ -152,8 +154,8 @@ def test_debug_tools_keep_static_arguments_static():
             x = jnp.log(x) if mode == "log" else x
         return x.sum()
 
-    assert debug.ops(rep, jnp.ones(3), 2).count >= 2
-    assert debug.timing(rep, jnp.ones(3), n=2, repeat=1).ops >= 2
+    assert debug.profile(rep, jnp.ones(3), 2, repeat=1).count >= 2
+    assert debug.profile(rep, jnp.ones(3), n=2, repeat=1).count >= 2
     r = debug.find_nan(rep, jnp.full(3, 0.5), 2)
     assert r is not None and r.op == "log"
 
@@ -231,9 +233,9 @@ def test_jax_checkpoint_on_methods_saves_memory_and_keeps_gradients():
         Layer = make(policy)
         layers = [Layer(jnp.eye(64) * 0.5 + 0.01 * i) for i in range(8)]
         grads = jax.jit(jax.grad(loss))(layers, x)
-        results[name] = (debug.memory(jax.grad(loss), layers, x), grads)
+        results[name] = (debug.profile(jax.grad(loss), layers, x, repeat=1), grads)
     plain, low = results["plain"], results["remat"]
-    assert low[0].live_peak < plain[0].live_peak / 2
+    assert low[0].memory["temporaries"] < plain[0].memory["temporaries"] / 2
     for a, b in zip(jax.tree.leaves(plain[1]), jax.tree.leaves(low[1])):
         assert jnp.allclose(a, b, atol=1e-6)
-    assert "compiled:" in str(low[0]) and "alive at once" in str(low[0])
+    assert "temporaries" in str(low[0]) and low[0].sections[0].name.endswith("loss")

@@ -1,6 +1,7 @@
 """What a shape error says: the message, a hint for the usual causes, and notes.
 
-``error`` formats a mismatch found while checking a call; ``hint`` suggests
+``error`` formats a mismatch found while checking a call (the full signature
+and where the function is defined only with ``expex.config.verbose``); ``hint`` suggests
 the usual fix (a missing ``vectorize``, permuted axes, a dtype conversion);
 ``annotate`` adds "in f(x: f32[3, 4])" notes to exceptions passing through an
 ``@fn``, and ``_stage_hint`` explains JAX's tracer errors.
@@ -55,13 +56,22 @@ def error(f: Fn[Any, Any], m: Mismatch, role: str, env: Env, site: str = "") -> 
     if site:
         text = linecache.getline(*_split_site(site)).strip()
         lines += ["", f"    at {site}" + (f"\n    > {text}" if text else "")]
-    lines += ["", f"    {f.signature}", f"    defined at {f.location}"]
+    text = "\n".join(lines) + verbose(f)
     if getattr(m, "stage", False):
-        return coded("EX202", StageError("\n".join(lines)))
-    return coded(_CODES[role], ShapeError("\n".join(lines)))
+        return coded("EX202", StageError(text))
+    return coded(_CODES[role], ShapeError(text))
 
 
 _CODES = {"argument": "EX101", "return": "EX102", "local": "EX103"}
+
+
+def verbose(f: Fn[Any, Any]) -> str:
+    """With ``expex.config.verbose``: the lines that end a message with the full signature and where it is defined."""
+    from ..function import config
+
+    if not config.verbose:
+        return ""
+    return f"\n\n    {f.signature}\n    defined at {f.location}"
 
 
 def hint(f: Fn[Any, Any], m: Mismatch, role: str, env: Env) -> str:

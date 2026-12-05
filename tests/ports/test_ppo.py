@@ -50,8 +50,8 @@ def test_every_loop_was_staged_and_the_program_is_small():
     jax.jit(lambda k: ppo.train(k, cfg))(jr.key(0))
     flow = list(ppo.train.flow.values())
     assert len(flow) == 4 and all("lax.scan" in how for how in flow), flow
-    small = expex.debug.ops(ppo.train, jr.key(0), cfg)
-    assert small.top_level_ops < 200
+    small = expex.debug.profile(ppo.train, cfg=cfg)  # traced with symbolic sizes: not run
+    assert small.count < 2000
 
 
 def test_eager_and_compiled_agree():

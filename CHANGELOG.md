@@ -65,14 +65,15 @@ Requires Python 3.14 and JAX 0.12.
 ### Tools
 
 - `expex.cost`: FLOPs, parameters and the largest array as formulas in the sizes, or
-  numbers for given sizes; `expex.debug.profile` per source line.
+  numbers for given sizes; `expex.debug.profile` per source line (FLOPs, bytes and
+  operations), with the measured time and memory when given arguments.
 - `expex.summary`: parameters, bytes and FLOPs per module.
 - `expex.diagram`: architecture diagrams drawn from the code, as SVG, PNG or an
   interactive HTML page; `expex.diagram.timed` colours them by measured time, and a
   `ShapeError` carries `e.diagram` with the failing call in red.
 - `expex.inspect`: summary, diagram, cost, activations and line profile on one page.
 - `expex.debug`: `shapes` (line by line), `find_nan`, `watch` (activations and
-  gradients per layer), `ops`, `timing`, `memory`.
+  gradients per layer) and `profile`.
 - `python -m expex shapes file.py --json` for editors, and a VS Code extension in
   `editors/vscode/` (not published).
 - Notebook displays for structs, errors, proofs and costs.
