@@ -5,7 +5,7 @@
     mesh = jax.make_mesh((2, 4), ("data", "model"), axis_types=(AxisType.Auto,) * 2)
     names = dict(B="data", D="model")
 
-    model = expex.device_put(model, mesh, **names)     # w: f32[D, F] -> P("model")
+    model = jax.device_put(model, expex.shardings(model, mesh, **names))   # w: f32[D, F] -> P("model")
     step = expex.shard(train_step, mesh, **names)      # inputs placed, result constrained
 
 Every array's axes are named by its annotation, so a mapping from size names
@@ -36,8 +36,9 @@ from .annotations.spec import (
     ArraySpec, KeySpec, OpaqueSpec, Spec, TupleSpec, _struct_fields, parse, parse_owner,
 )  # fmt: skip
 from .annotations.types import ArrayAnn, DType
-from .decorators import _AutoDonate, fn, static_argnames
-from .function import BoundFn, Fn, unwrap
+from . import keys
+from .decorators import _AutoDonate, fn
+from .function import BoundFn, Fn, static_argnames, unwrap
 
 
 def shardings(tree: Any, mesh: Mesh, /, *, annotation: Any = None, **names: Any) -> Any:
@@ -49,7 +50,8 @@ def shardings(tree: Any, mesh: Mesh, /, *, annotation: Any = None, **names: Any)
     The result has the structure of ``tree``. ``annotation=`` gives the spec of
     a tree that carries none (``dict[str, f32[B, D]]``). A bare array
     annotation (``f32[B, D]``) gives its one sharding, unchecked. Arrays not
-    covered by an annotation are replicated.
+    covered by an annotation are replicated. Place a tree with
+    ``jax.device_put(tree, expex.shardings(tree, mesh, **names))``.
 
     Raises ``ValueError`` when a mapped size is not divisible by its devices.
     """
@@ -67,11 +69,6 @@ def shardings(tree: Any, mesh: Mesh, /, *, annotation: Any = None, **names: Any)
     return _tree(tree, mesh, names, annotation, None)
 
 
-def device_put(tree: Any, mesh: Mesh, /, *, annotation: Any = None, **names: Any) -> Any:
-    """``jax.device_put(tree, shardings(tree, mesh, **names))``."""
-    return jax.device_put(tree, shardings(tree, mesh, annotation=annotation, **names))
-
-
 def shard(
     f: Callable[..., Any], mesh: Mesh, /, *, donate: str | tuple[str, ...] = (), **names: Any
 ) -> Callable[..., Any]:
@@ -80,7 +77,8 @@ def shard(
     Each call places the array arguments as their annotations say (a no-op if
     they already are) and runs ``jax.jit(f)``, which constrains the result to
     the return annotation's shardings. Static parameters are those of
-    :func:`expex.jit <expex.jit>`. Unannotated parameters and results (``Any``,
+    ``@expex.fn(jit=True)``, and a random function draws a fresh key per call
+    as there. Unannotated parameters and results (``Any``,
     an optax state) are searched for structs, which are sharded by their own
     annotations; their other arrays keep their placement. ``donate`` is as in
     ``@expex.fn(jit=True, donate=...)``: parameter names, or ``"auto"`` to donate
@@ -113,11 +111,8 @@ def shard(
         @functools.wraps(g)
         def call(*args: Any, **kwargs: Any) -> Any:
             __tracebackhide__ = True
-            extra = {}
-            if g.random and "key" not in g.params:  # as expex.jit: a fresh key per call
-                from .keys import fresh
-
-                extra["key"] = kwargs.pop("key") if "key" in kwargs else fresh(f"{g.name}()")
+            kwargs = keys.draw(g, kwargs)  # as with jit=True: a fresh key per call
+            extra = {"key": kwargs.pop("key")} if g.random and "key" not in g.params else {}
             bound = g._sig.bind(*args, **kwargs)
             place = lambda s, x, path: jax.device_put(x, _leaf(s, x, path, mesh, names))
             for k, v in bound.arguments.items():
@@ -133,11 +128,11 @@ def shard(
 
 
 class _AutoShard(_AutoDonate):
-    """``shard(..., donate="auto")``: the call site decides what is donated, as ``expex.jit``'s."""
+    """``shard(..., donate="auto")``: the call site decides what is donated, as with ``jit=True``."""
 
     def __init__(self, variant: Callable[[tuple[str, ...]], Any], g: Fn[Any, Any], static: tuple[str, ...]):
         self.variant = variant
-        super().__init__(variant(()), g, static, {})
+        super().__init__(variant(()), g, static)
 
     def _variant(self, donate: tuple[str, ...]) -> Any:
         if donate not in self.compiled:
