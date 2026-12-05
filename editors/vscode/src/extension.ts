@@ -1,11 +1,14 @@
-// expex shapes for VS Code: on save of a .py file, run
+// expex shapes for VS Code: on save of a .py file, ask expex for
 //     python -m expex shapes <file> --json
 // and show its hints as inlay hints at the end of the lines, and its failures
 // as diagnostics. The output format is described in src/expex/cli/shapes.py.
+// "expex: Show diagram" (diagram.ts) draws the function under the cursor beside the editor.
+// Both go through one long-lived `python -m expex serve` per interpreter (server.ts).
 
-import { execFile, ChildProcess } from "child_process";
 import * as path from "path";
 import * as vscode from "vscode";
+import { DiagramPanel, DiagramResult } from "./diagram";
+import { Servers, Superseded } from "./server";
 
 interface Hint {
   file: string;
@@ -38,10 +41,11 @@ const SEVERITY: Record<string, vscode.DiagnosticSeverity> = {
 };
 
 const hints = new Map<string, Hint[]>(); // document uri -> its hints
-const running = new Map<string, ChildProcess>();
 const hintsChanged = new vscode.EventEmitter<void>();
 let diagnostics: vscode.DiagnosticCollection;
 let log: vscode.OutputChannel;
+let servers: Servers;
+let panel: DiagramPanel;
 
 function config(): vscode.WorkspaceConfiguration {
   return vscode.workspace.getConfiguration("expex");
@@ -73,48 +77,37 @@ async function interpreter(uri: vscode.Uri): Promise<string> {
   return config().get<string>("python") || "python";
 }
 
+/** The server for a file: its interpreter, in its workspace folder. */
+async function serverFor(uri: vscode.Uri) {
+  const python = await interpreter(uri);
+  const cwd = vscode.workspace.getWorkspaceFolder(uri)?.uri.fsPath ?? path.dirname(uri.fsPath);
+  return servers.get(python, cwd);
+}
+
 async function check(doc: vscode.TextDocument): Promise<void> {
   if (doc.languageId !== "python" || doc.uri.scheme !== "file") {
     return;
   }
-  const key = doc.uri.toString();
-  running.get(key)?.kill(); // a newer save wins
-  const python = await interpreter(doc.uri);
   const file = doc.uri.fsPath;
-  const cwd = vscode.workspace.getWorkspaceFolder(doc.uri)?.uri.fsPath ?? path.dirname(file);
-  const args = ["-m", "expex", "shapes", file, "--json"];
-  log.appendLine(`${python} ${args.join(" ")}`);
   const started = Date.now();
-  const child = execFile(
-    python,
-    args,
-    { cwd, maxBuffer: 64 * 1024 * 1024, timeout: config().get<number>("timeout", 120) * 1000 },
-    (err, stdout, stderr) => {
-      if (running.get(key) !== child) {
-        return; // superseded
-      }
-      running.delete(key);
-      let result: Result;
-      try {
-        result = JSON.parse(stdout);
-      } catch {
-        // exit code 1 with JSON on stdout just means "there are errors"; no JSON is a real failure
-        log.appendLine(`expex failed${err ? ` (${err.message.split("\n")[0]})` : ""}:\n${stderr}`);
-        if (/No module named expex/.test(stderr)) {
-          vscode.window.showWarningMessage(
-            `expex is not installed for ${python}. Select another interpreter, or set expex.python.`
-          );
-        }
-        return;
-      }
-      log.appendLine(
-        `${path.basename(file)}: ${result.hints.length} hints, ${result.diagnostics.length} diagnostics ` +
-          `in ${((Date.now() - started) / 1000).toFixed(2)} s`
-      );
-      show(doc.uri, result);
+  try {
+    const server = await serverFor(doc.uri);
+    const a = await server.request<Result>(`shapes:${file}`, { command: "shapes", file }, timeout());
+    log.appendLine(
+      `${path.basename(file)}: ${a.result.hints.length} hints, ${a.result.diagnostics.length} diagnostics ` +
+        `in ${((Date.now() - started) / 1000).toFixed(2)} s` +
+        (a.fresh ? " (new process)" : ` (${a.seconds.toFixed(2)} s in expex, ${a.reloaded} modules re-imported)`)
+    );
+    show(doc.uri, a.result);
+  } catch (e) {
+    if (!(e instanceof Superseded)) {
+      log.appendLine(`${path.basename(file)}: expex failed: ${e}`);
     }
-  );
-  running.set(key, child);
+  }
+}
+
+function timeout(): number {
+  return config().get<number>("timeout", 120);
 }
 
 function show(uri: vscode.Uri, result: Result): void {
@@ -170,16 +163,27 @@ class ShapeHints implements vscode.InlayHintsProvider {
 export function activate(context: vscode.ExtensionContext): void {
   log = vscode.window.createOutputChannel("expex");
   diagnostics = vscode.languages.createDiagnosticCollection("expex");
+  servers = new Servers(log);
+  panel = new DiagramPanel(async (uri, target) => {
+    const server = await serverFor(uri);
+    return server.request<DiagramResult>("diagram", { command: "diagram", target }, timeout());
+  }, log);
   context.subscriptions.push(
     log,
     diagnostics,
     hintsChanged,
+    servers,
+    panel,
     vscode.languages.registerInlayHintsProvider({ language: "python", scheme: "file" }, new ShapeHints()),
     vscode.workspace.onDidSaveTextDocument((doc) => {
+      panel.saved(doc); // first: the panel is what one is looking at
       if (config().get<boolean>("runOnSave", true)) {
         check(doc);
       }
     }),
+    vscode.window.onDidChangeTextEditorSelection((e) => panel.follow(e.textEditor)),
+    vscode.window.onDidChangeActiveTextEditor((e) => e && panel.follow(e)),
+    vscode.window.onDidChangeActiveColorTheme(() => panel.themeChanged()),
     vscode.workspace.onDidChangeTextDocument((e) => {
       // hints are by line number: once lines move, they are stale until the next save
       if (e.contentChanges.some((c) => c.text.includes("\n") || c.range.start.line !== c.range.end.line)) {
@@ -203,6 +207,11 @@ export function activate(context: vscode.ExtensionContext): void {
         check(doc);
       }
     }),
+    vscode.commands.registerCommand("expex.showDiagram", () => panel.show()),
+    vscode.commands.registerCommand("expex.restart", () => {
+      servers.restart();
+      log.appendLine("expex servers stopped; the next request starts a new one");
+    }),
     vscode.commands.registerCommand("expex.toggleHints", async () => {
       const on = config().get<boolean>("hints.enabled", true);
       await config().update("hints.enabled", !on, vscode.ConfigurationTarget.Global);
@@ -211,7 +220,5 @@ export function activate(context: vscode.ExtensionContext): void {
 }
 
 export function deactivate(): void {
-  for (const child of running.values()) {
-    child.kill();
-  }
+  servers?.dispose();
 }

@@ -5,8 +5,7 @@
 ## Random keys
 
 ```python
-@expex.random
-@expex.fn
+@expex.fn(random=True)
 def dropout[D](x: f32[D], rate: float = 0.5) -> f32[D]:
     keep = jr.bernoulli(expex.key(), 1 - rate, x.shape)
     return jnp.where(keep, x / (1 - rate), 0.0)
@@ -19,8 +18,20 @@ dropout(jnp.ones((4, 6)))                   # mapped over the rows: each gets it
 
 Every `expex.key()` is a new key. Nested calls, branches and loop iterations
 derive their own, so eager, `jit`, `scan` and `vmap` runs draw the same
-numbers. Under `jax.jit`, pass the key: the global key is Python state and
-would be frozen into the compiled function.
+numbers. `expex.seed(k)` resets the global key; `with expex.seed(k):` uses `k`
+inside the block only, and leaves the global key as it was:
+
+```python
+with expex.seed(1):
+    a = dropout(jnp.ones(6))
+with expex.seed(1):
+    assert jnp.array_equal(dropout(jnp.ones(6)), a)   # the same draws
+```
+
+Under `jax.jit`, pass the key (or open `with expex.seed(key):` inside the
+jitted function): the global key is Python state and would be frozen into the
+compiled function. `@expex.fn(jit=True)` draws a fresh key outside the compiled
+code on every call.
 
 ## Compiling and gradients
 
@@ -43,16 +54,22 @@ repeat(jnp.ones(3), 4, 0.5).shape                       # (12,)
 | `donate=("state",)` | with `jit`: reuse these arguments' buffers |
 | `compute=jnp.bfloat16` | [mixed precision](#mixed-precision): the body computes in bf16, the annotations keep the storage dtype |
 
-Each but `compute` is also a decorator of its own (`@expex.jit`, `@expex.vectorize`, `@expex.random`,
-`@expex.remat`). Static arguments are the ones with plain Python types (`int`,
-`str`, tuples, callables, enums) and `Static[...]`; arrays and `float`
+Static arguments (for `jit` and `remat`) are the ones with plain Python types
+(`int`, `str`, tuples, callables, enums) and `Static[...]`; arrays and `float`
 numbers are traced, so a new learning rate does not recompile. A compiled
-random function draws a fresh key on every call, or takes `key=`.
+random function draws a fresh key on every call, or takes `key=`. With `jit`
+or `remat`, `f.vectorize` is compiled (or rematerialised) too, and
+`f.__wrapped__` is the `Fn`. `print(expex.explain(f))` shows the options in
+effect, how each statement was staged and whether the shapes are proved.
 
 JAX's own transformations work on any `@expex.fn` too: `jax.jit(f,
-static_argnames=...)`, `jax.grad`, `jax.vmap`, `jax.checkpoint`.
+static_argnames=...)` (for `jax.jit`'s other options), `jax.grad`, `jax.vmap`,
+`jax.checkpoint`.
 
-`expex.compile_cache(path)` keeps compiled programs on disk across runs.
+`expex.config.compile_cache = "~/.cache/expex"` (or `EXPEX_COMPILE_CACHE`) keeps
+compiled programs on disk across runs: JAX's persistent compilation cache, for
+programs that took at least `jax_persistent_cache_min_compile_time_secs` (1 s)
+to compile.
 
 ## Mixed precision
 
@@ -128,15 +145,16 @@ names = dict(B="data", D="model")
 
 print(expex.shardings(model, mesh, **names).blocks[0].w.spec)   # P('model',): w is f32[D, D]
 
-model = expex.device_put(model, mesh, **names)
+model = jax.device_put(model, expex.shardings(model, mesh, **names))
 forward = expex.shard(Stack.__call__, mesh, **names)
 out = forward(model, jnp.ones((8 * n, 16))) # x: f32[B, D], and the result, split as B, D
 ```
 
 - `expex.shardings(tree, mesh, **names)` gives the `NamedSharding`s of a model
   (or of `jax.eval_shape(...)` of one, before any memory is used), with lists
-  of layers and nested modules; `expex.device_put` places a tree by them.
-- `expex.shard(f, mesh, **names)` is `expex.jit(f)` with the arguments placed and
+  of layers and nested modules; `jax.device_put(tree, expex.shardings(...))`
+  places a tree by them.
+- `expex.shard(f, mesh, **names)` is `@expex.fn(jit=True)` with the arguments placed and
   the result constrained by their annotations. Intermediates need nothing:
   XLA propagates on `Auto` mesh axes. (`jax.make_mesh` makes `Explicit` ones
   by default, where JAX asks for an `out_sharding` at contractions over a

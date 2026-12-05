@@ -14,6 +14,16 @@ extension shows next to each diagnostic. Some errors are JAX's or Python's own
 (`TracerBoolConversionError`, `NameError`): expex adds a note to them, ending
 with the link, and sets `e.code` too.
 
+A shape error says what is wrong and where each size came from; Python's
+traceback gives the line of the call. With `expex.config.verbose = True` (or
+`EXPEX_VERBOSE=1`) it also ends with the function's full signature and where
+the function is defined:
+
+```
+    scale[N](x: f32[N], w: f32[N]) -> f32[N]
+    defined at example.py:1
+```
+
 Each section says what triggers the error, shows a minimal example that
 raises it and the message it prints (file paths shortened to `example.py`,
 lines counted from the start of the example), and how to fix it. The examples
@@ -50,7 +60,7 @@ from expex import f32, i32, Static
 | [EX208](#ex208) | `range()` with a traced step |
 | [EX209](#ex209) | A Python object is updated inside traced control flow |
 | [EX210](#ex210) | Collected values of unknown number while proving |
-| [EX211](#ex211) | `expex.rows` / `expex.stack` with nothing to stack |
+| [EX211](#ex211) | `expex.stack` with nothing to stack |
 | [EX212](#ex212) | A variable changes shape or dtype inside a traced loop |
 | [EX213](#ex213) | A traced condition decides whether the function returns a value |
 | [EX221](#ex221) | A key is needed while tracing, with no key in scope |
@@ -122,7 +132,7 @@ from expex import f32, i32, Static
 | Code | Error |
 |---|---|
 | [EX801](#ex801) | An invalid decorator option |
-| [EX802](#ex802) | `@expex.random` / `@expex.vectorize` above `@jax.jit` |
+| [EX802](#ex802) | `@expex.fn(random=True)` above `@jax.jit` |
 | [EX803](#ex803) | `expex.config` has no such setting |
 | [EX804](#ex804) | `eps` / `tiny` / `huge` on a non-float array |
 
@@ -153,9 +163,6 @@ EX101 scale(): argument `w` does not match its annotation.
     received     f32[4]
 
     N is 3 (from `x: f32[3]`), but axis 0 of `w` is 4.
-
-    scale[N](x: f32[N], w: f32[N]) -> f32[N]
-    defined at example.py:1
   see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex101
 ```
 
@@ -189,9 +196,6 @@ EX102 shift(): the return value does not match its annotation.
 
     T is 5 (from `x: f32[5]`), but axis 0 of `return` is 4.
     Bound so far: T=5.
-
-    shift[T](x: f32[T]) -> f32[T]
-    defined at example.py:1
   see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex102
 ```
 
@@ -229,9 +233,6 @@ EX103 double(): local variable `y` does not match its annotation.
 
     at example.py:3
     > y: f32[T] = jnp.concatenate([x, x])
-
-    double[T](x: f32[T]) -> f32[2 * T]
-    defined at example.py:1
   see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex103
 ```
 
@@ -259,9 +260,6 @@ except expex.ShapeError as e:
 
 ```
 EX104 split_heads(): constraint `D % heads == 0` is violated (D=8, heads=3).
-
-    split_heads[T, D](x: f32[T, D], heads: int) -> f32[heads, T, D // heads]
-    defined at example.py:1
   see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex104
 ```
 
@@ -292,8 +290,6 @@ EX105 dot.vectorize(): the batch axes of the arguments do not broadcast.
 
     a: f32[2, 3]  = batch [2] + f32[N]
     b: f32[4, 3]  = batch [4] + f32[N]
-
-    dot[N](a: f32[N], b: f32[N]) -> f32[()]
   see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex105
 ```
 
@@ -397,8 +393,7 @@ EX202 tile(): `times` sets a size, so it must be known when the function is trac
 ```
 
 **Fix.** Mark the parameter static: `jax.jit(tile, static_argnames="times")`, or use
-`expex.jit(tile)` / `@expex.fn(jit=True)`, which read the static parameters
-from the signature.
+`@expex.fn(jit=True)`, which reads the static parameters from the signature.
 
 <a id="ex203"></a>
 
@@ -649,10 +644,9 @@ stacked array as it is.
 
 <a id="ex211"></a>
 
-### EX211 · `expex.rows` / `expex.stack` with nothing to stack
+### EX211 · `expex.stack` with nothing to stack
 
-`expex.stack` is given an empty list, or `expex.rows` a pytree with no arrays or
-with arrays whose leading axes differ.
+`expex.stack` is given an empty list.
 
 ```python
 try:
@@ -666,8 +660,7 @@ EX211 stack() of an empty list
   see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex211
 ```
 
-**Fix.** Pass at least one element to `expex.stack`; give `expex.rows` arrays that share
-their leading axis.
+**Fix.** Pass at least one element to `expex.stack`.
 
 <a id="ex212"></a>
 
@@ -756,14 +749,14 @@ except expex.StageError as e:
 ```
 EX221 expex.key() needs a key, but it is being traced (jit/vmap/grad/scan) with no key in scope.
     The global key lives in Python, so inside a compiled function it would be frozen into a constant and every call would draw the same numbers.
-    - pass the key to a @expex.random function:   f(x, key=key)
+    - pass the key to a random=True function:   f(x, key=key)
     - or open a key scope inside the jitted function:   with expex.seed(key): ...
   see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex221
 ```
 
-**Fix.** Make the function `@expex.fn(random=True)` (or `@expex.random`) and call it with
-`key=`, or open a scope inside the traced function: `with expex.seed(key): ...`.
-`expex.jit` handles random functions.
+**Fix.** Make the function `@expex.fn(random=True)` and call it with `key=`, or open a
+scope inside the traced function: `with expex.seed(key): ...`.
+`@expex.fn(jit=True, random=True)` draws a fresh key for each call by itself.
 
 <a id="ex222"></a>
 
@@ -787,13 +780,13 @@ except expex.StageError as e:
 
 ```
 EX222 expex.key() needs a key, but the key in scope was set outside this jit/vmap/grad, so inside it would be a constant: a compiled function would draw the same numbers on every call.
-    - pass the key to a @expex.random function:   f(x, key=key)
+    - pass the key to a random=True function:   f(x, key=key)
     - or open the scope inside the transformed function:   with expex.seed(key): ...
   see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex222
 ```
 
-**Fix.** Pass the key into the transformed function (`f(x, key=key)` for an
-`@expex.random` function), or open the scope inside it.
+**Fix.** Pass the key into the transformed function (`f(x, key=key)` for a
+`random=True` function), or open the scope inside it.
 
 <a id="ex223"></a>
 
@@ -1853,14 +1846,14 @@ EX801 @expex.fn(donate=...) only applies with jit=True
 
 <a id="ex802"></a>
 
-### EX802 · `@expex.random` / `@expex.vectorize` above `@jax.jit`
+### EX802 · `@expex.fn(random=True)` above `@jax.jit`
 
-`@expex.random` or `@expex.vectorize` is applied on top of `@jax.jit` (or
+`@expex.fn(random=True)` (or `vectorize=True`) is applied on top of `@jax.jit` (or
 `@jax.checkpoint`): inside it, the key would be compiled in once.
 
 ```python
 try:
-    @expex.random
+    @expex.fn(random=True)
     @jax.jit
     @expex.fn
     def noise[N](x: f32[N]) -> f32[N]:
@@ -1870,12 +1863,12 @@ except TypeError as e:
 ```
 
 ```
-EX802 @expex.random must go under @jax.jit / @jax.checkpoint (inside it would be compiled once and repeat): put it directly on the @expex.fn function, or use @expex.jit, which handles random functions.
+EX802 @expex.fn(random=True) must go under @jax.jit / @jax.checkpoint (inside it would be compiled once and repeat): put @expex.fn directly on the function, with jit=True or remat=..., which handle random functions.
   see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex802
 ```
 
-**Fix.** Put it directly on the `@expex.fn` function, under `@jax.jit`, or use
-`@expex.jit`, which handles random functions.
+**Fix.** Give the options to one `@expex.fn` directly on the function:
+`@expex.fn(jit=True, random=True)` compiles it and draws a fresh key per call.
 
 <a id="ex803"></a>
 

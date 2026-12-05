@@ -146,3 +146,29 @@ def test_independent_random_loop_uses_vmap_with_distinct_keys():
 def _scoped(f, key, *args):
     with expex.seed(key):
         return f(*args)
+
+
+def test_seed_as_a_block_leaves_the_global_key_alone():
+    expex.seed(5)
+    a = noise(jnp.zeros(3))
+    expex.seed(5)
+    with expex.seed(7):
+        inner = noise(jnp.zeros(3))
+    assert jnp.allclose(noise(jnp.zeros(3)), a)  # the global key went on from seed(5)
+    with expex.seed(7):
+        assert jnp.allclose(noise(jnp.zeros(3)), inner)
+
+
+def test_jit_option_with_remat_and_random():
+    @fn(jit=True, remat=True, random=True)
+    def drop[D](x: f32[D]) -> f32[D]:
+        return jnp.where(jr.bernoulli(expex.key(), 0.5, x.shape), x, 0.0)
+
+    assert not jnp.array_equal(drop(jnp.ones(64)), drop(jnp.ones(64)))  # a fresh key per call
+    assert jnp.array_equal(drop(jnp.ones(64), key=jr.key(0)), drop(jnp.ones(64), key=jr.key(0)))
+    assert drop.vectorize(jnp.ones((3, 64))).shape == (3, 64)
+    g = jax.grad(lambda x: drop(x, key=jr.key(0)).sum())(jnp.ones(64))
+    assert g.shape == (64,)
+    assert expex.explain(drop).options == {
+        "jit": True, "vectorize": True, "random": True, "remat": True, "donate": (), "compute": None,
+    }

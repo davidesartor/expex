@@ -11,7 +11,11 @@ Requires Python 3.14 and JAX 0.12.
 
 - `@expex.fn` checks every argument and the result against annotations such as
   `f32[B, T, D]`; a mismatch raises `ShapeError` naming the axis and where its size
-  was bound.
+  was bound (`expex.config.verbose = True` adds the full signature and where the
+  function is defined).
+- One decorator: `@expex.fn(jit=, vectorize=, random=, remat=, donate=, compute=)`
+  holds every option, and `print(expex.explain(f))` shows the signature with its
+  sizes, the options in effect, how each statement was staged and the proof.
 - Under `jax.jit` the checks run once, while tracing: the compiled program is the one
   plain JAX gives.
 - `expex.prove` checks that the declared result shape follows from the declared
@@ -35,7 +39,8 @@ Requires Python 3.14 and JAX 0.12.
 
 - `if` / `else`, ternaries, `and` / `or`, `while`, `for`, `break` / `continue` /
   `return` on traced values are converted from source to `lax.cond` / `select`,
-  `lax.while_loop` and `lax.scan`; `for t in range(T)` with `.append` becomes a scan.
+  `lax.while_loop` and `lax.scan`; `for t in range(T)` with `.append` becomes a scan,
+  and so does `for t in traj` over a batched struct (`traj: Batch[Transition, T]`).
 - In-place updates of locals (`board[r, c] = v`, `visits[i] += 1`), `assert`,
   `print`, `min` / `max` work on traced values.
 - Checked with a differential fuzzer (about 26,000 generated programs run as plain
@@ -46,8 +51,9 @@ Requires Python 3.14 and JAX 0.12.
 - A typed call given extra leading axes maps over them, so a layer written for one
   token takes a sequence and a model written for one example takes a batch;
   `vectorize=False` (or `expex.config.vectorize = False`) opts out.
-- `f.vectorize(...)` maps explicitly; eager mapped calls are compiled from their
-  second call; batch axes of mapped matmuls are merged so XLA sees one dot.
+- `f.vectorize(...)` maps explicitly, over a batched `self` too (`state.step.vectorize(a)`);
+  eager mapped calls are compiled from their second call; batch axes of mapped
+  matmuls are merged so XLA sees one dot.
 
 ### Modules
 
@@ -59,8 +65,10 @@ Requires Python 3.14 and JAX 0.12.
 - `model.at.blocks[5].w.set(v)` (also `add`, `multiply`, `apply`), checked.
 - `expex.save` / `expex.load` (checked on load, onto a mesh too), `expex.diff`.
 - Mixed precision: `@expex.fn(compute=jnp.bfloat16)`, `@expex.struct(compute=...)`.
-- Random keys (`random=True`, `expex.key()`), `jit=`, `remat=`, `donate="auto"`,
-  and `expex.shard(f, mesh, B="data", D="model")` with shardings from axis names.
+- Random keys (`random=True`, `expex.key()`, `expex.seed(k)` or `with expex.seed(k):`),
+  `jit=`, `remat=`, `donate="auto"`, and `expex.shard(f, mesh, B="data", D="model")`
+  with shardings from axis names (`expex.shardings` for `jax.device_put`);
+  `expex.config.compile_cache = path` keeps compiled programs on disk.
 
 ### Tools
 
@@ -77,6 +85,9 @@ Requires Python 3.14 and JAX 0.12.
 - `python -m expex shapes file.py --json` for editors, and a VS Code extension in
   `editors/vscode/` (not published).
 - Notebook displays for structs, errors, proofs and costs.
+- The classes the tools return (`Fn`, `Report`, `Cost`, `Summary`, `Diagram`, ...)
+  are in `expex.types`, with the less common dtype categories (`Arr`, `Num`,
+  `Inexact`, `Complex`, `UInt`).
 
 ### Interop and migration
 

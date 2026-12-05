@@ -319,7 +319,8 @@ def profile(target: Any, /, *args: Any, repeat: int = 5, **sizes: Any) -> Profil
     s = resolve(target, sizes, "profile")
     raw = getattr(s.f.raw, "__func__", s.f.raw)
     root = (raw.__code__.co_filename, raw.__code__.co_qualname)
-    walks, consts = [], []
+    walks: list[_Walk] = []
+    consts: list[Any] = []
     for n in (1, 2):
         jaxpr, _, lists = s.trace(n)
         w = _Walk(root, n, bool(lists))
@@ -351,7 +352,7 @@ def _measure(f: Any, args: tuple[Any, ...], kwargs: dict[str, Any], repeat: int)
     for _ in range(1 + max(1, repeat)):
         jax.block_until_ready(compiled(key, *args, **kwargs))
         t.append(time.perf_counter())
-    g = f
+    g, code = f, None
     while g is not None:  # through jit, grad, @fn, methods: the user's own function
         g = unwrap(g)
         g = g.fn if isinstance(g, BoundFn) else g
@@ -390,7 +391,7 @@ def _build(name: str, sizes: list[str], given: dict[str, int], w: _Walk, notes: 
     (at, top) = max(w.lines.items(), key=lambda kv: kv[1].ops, default=(None, Line(0, "")))
     if at and top.ops >= 50 and top.ops >= 0.2 * count:
         notes.append(f"{top.ops} of {count} operations come from line {top.number} ({at[0][1]}): probably a Python loop "
-                     "unrolled while tracing. Inside @fn a loop over an array or range becomes lax.scan: check `f.flow`.")  # fmt: skip
+                     "unrolled while tracing. Inside @fn a loop over an array or range becomes lax.scan: check `expex.explain(f)`.")  # fmt: skip
     if big := sorted((int(c.nbytes) for c in consts if getattr(c, "nbytes", 0) >= 1e6), reverse=True):
         notes.append(f"{len(big)} array(s) captured as constants, the largest {si(big[0], 'B')}: they are embedded "
                      "in the compiled program; pass large arrays as arguments instead.")  # fmt: skip

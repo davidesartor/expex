@@ -225,9 +225,9 @@ def static_displays() -> None:
 
     fmt["image/png"].for_type(Diagram, diagram_png)
     fmt["text/plain"].for_type(Diagram, lambda d, p, cycle: p.text(d.text))
-    fmt["image/png"].for_type(expex.Inspect, lambda page: page_png(page.html()))
+    fmt["image/png"].for_type(expex.types.Inspect, lambda page: page_png(page.html()))
     fmt["text/plain"].for_type(
-        expex.Inspect,
+        expex.types.Inspect,
         lambda page, p, cycle: p.text(f"{page!r}  (an interactive page when the notebook runs; a screenshot here)"),
     )
 

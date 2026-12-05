@@ -17,7 +17,7 @@ optax state whose moments are models: structs by their annotations, other
 arrays under their pytree path (``[1][0].count``). It loads into a template
 of the same structure (``jax.eval_shape`` of one is enough). ``load(...,
 mesh=, names=)`` puts each array straight from the file onto its devices, as
-:func:`expex.device_put` would place it.
+``jax.device_put(tree, expex.shardings(tree, mesh, **names))`` would place it.
 """
 
 import json
@@ -89,7 +89,7 @@ def load(
     ``sizes`` fix sizes by name (``D=64``). Keys missing from the file are an
     error, and so are extra keys unless ``strict=False``. Arrays are returned as
     JAX arrays; with ``mesh``, each is put on the mesh as
-    ``expex.device_put(..., mesh, **names)`` would place it, without a copy on
+    ``jax.device_put`` with ``expex.shardings(..., mesh, **names)`` would place it, without a copy on
     one device first.
     """
     template = None if isinstance(cls_or_template, type) else cls_or_template

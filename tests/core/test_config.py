@@ -142,10 +142,10 @@ def test_keyword_dicts_stay_strict():
 
 
 def test_a_misspelt_size_warns():
-    with pytest.warns(expex.ConfigWarning, match=r"`haeds`.*did you mean `heads`"):
+    with pytest.warns(expex.types.ConfigWarning, match=r"`haeds`.*did you mean `heads`"):
         m = Model(jr.key(0), dict(D=8, F=8, blocks=1, haeds=2))
     assert m.blocks[0].attn.heads == 4
-    with pytest.warns(expex.ConfigWarning, match=r"`d`.*`D`"):
+    with pytest.warns(expex.types.ConfigWarning, match=r"`d`.*`D`"):
         with pytest.raises(TypeError, match="needs D"):
             Model(jr.key(0), dict(d=8, F=8, blocks=1))
     with warnings.catch_warnings():
@@ -154,7 +154,7 @@ def test_a_misspelt_size_warns():
 
 
 def test_the_warning_points_at_the_caller():
-    with pytest.warns(expex.ConfigWarning) as record:
+    with pytest.warns(expex.types.ConfigWarning) as record:
         Model(jr.key(0), dict(D=8, F=8, blocks=1, head=2))
     assert record[0].filename == __file__
     with warnings.catch_warnings():  # `block` is close to `blocks`, which the config has too
@@ -225,7 +225,7 @@ def test_field_wise_construction_costs_the_same():
 
 
 def test_a_class_with_post_init_takes_a_config_too():
-    """Its constructor wraps the dataclass one (positional arguments seen as such)."""
+    """The generated constructor calls ``__post_init__`` after taking values (not after building)."""
 
     @expex.struct
     class Checked[D]:
@@ -238,5 +238,5 @@ def test_a_class_with_post_init_takes_a_config_too():
     m = Checked(jr.key(0), {"D": 3, "heads": 2, "lr": 0.1})
     assert m.w.shape == (3,) and m.heads == 2
     assert Checked(jr.key(0), Small).sizes == {"D": 8, "heads": 2}
-    with pytest.raises(TypeError, match="after the key"):
-        Checked(jr.key(0), jnp.ones(3), 2)
+    with pytest.raises(AssertionError):
+        Checked(jnp.ones(3), 0)

@@ -30,11 +30,11 @@ class Scale[D]:
         return x * self.w
 
 
-def test_jit_keeps_vectorize_flow_and_wrapped():
+def test_jit_keeps_vectorize_wrapped_and_explain():
     assert double.vectorize(jnp.ones((4, 3))).shape == (4, 3)
-    assert isinstance(double.__wrapped__, expex.Fn)
+    assert isinstance(double.__wrapped__, expex.types.Fn)
     assert "lax.scan" in str(dict(expex.explain(double).flow))
-    assert "f32[N]" in double.info()
+    assert "f32[N]" in str(expex.explain(double))
 
 
 def test_jit_vectorize_is_compiled():

@@ -845,6 +845,8 @@ EXPEX_NAMES = (
     "f16", "f32", "f64", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "c64", "c128",
     "Int", "UInt", "Float", "Complex", "Inexact", "Num", "Bool", "Key", "Arr",
 )  # fmt: skip
+#: Those of them that are imported from ``expex.types``.
+TYPES_NAMES = frozenset({"UInt", "Complex", "Inexact", "Num", "Arr"})
 
 
 def import_edits(
@@ -861,6 +863,8 @@ def import_edits(
     lines = text.splitlines(keepends=True)
     have = defined(tree) if have is None else have
     names = [w for w in wanted if w not in have and re.search(rf"(?<![\w.]){w}\b", used)]
+    typed = [n for n in names if n in TYPES_NAMES]
+    names = [n for n in names if n not in TYPES_NAMES]
     need_expex = need_expex and "expex" not in have
     edits: list[tuple[int, int, str]] = []
     for node in tree.body:  # one `from expex import ...` line already there: extend it
@@ -877,6 +881,8 @@ def import_edits(
         new_lines.append("import expex\n")
     if names:
         new_lines.append(f"from expex import {', '.join(names)}\n")
+    if typed:
+        new_lines.append(f"from expex.types import {', '.join(typed)}\n")
     if not new_lines:
         return edits
     last = None

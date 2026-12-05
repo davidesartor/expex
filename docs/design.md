@@ -214,7 +214,7 @@ it got: on Python values each statement runs exactly as written; on traced
 values `if` becomes `lax.cond`, `while` becomes `lax.while_loop`, and `for`
 becomes `vmap` when its iterations are independent or `lax.scan` when they
 carry state. `x[i] = v` becomes `x.at[i].set(v)`, and `break`, `continue` and
-`return` inside loops are lowered to flags. `f.flow` says what happened:
+`return` inside loops are lowered to flags. `expex.explain(f)` says what happened:
 
 ```python
 @expex.fn
@@ -229,7 +229,7 @@ def smooth[T, D](xs: f32[T, D], decay: f32) -> f32[T, D]:
     return jnp.asarray(out)
 
 jax.jit(smooth)(jnp.ones((5, 3)), 0.9)
-print(list(smooth.flow.values()))
+print(list(expex.explain(smooth).flow.values()))
 print(expex.prove(smooth).ok)
 ```
 
@@ -702,7 +702,7 @@ was dropped and a wrong shape passed. They are now an error when the function is
 - **Python 3.14 only.** Size arithmetic in annotations depends on lazy
   annotations and `annotationlib`, so expex does not run on older versions.
 - **Conversion needs source.** Functions defined with `exec` or at a bare
-  interactive prompt run unconverted, and `f.info()` says why. Wrapping
+  interactive prompt run unconverted, and `expex.explain(f)` says why. Wrapping
   another decorator (jaxtyping's `@jaxtyped`) also leaves the body
   unconverted.
 - **Some constructs are refused.** Lists that grow under a traced condition,

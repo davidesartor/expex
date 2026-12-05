@@ -45,24 +45,24 @@ report.save("profile.html")           # the source as a heat map, FLOPs or bytes
 For the transformer in `examples/` (`T=1024, D=512, F=2048, Vocab=32000, blocks=12`):
 
 ```
-Transformer.__call__   (sizes: T=1024, D=512, F=2048, Vocab=32000, L=12)
+Transformer.__call__   (sizes: T=1024, D=512, F=2048, Vocab=32000, L=12, 170 operations)
   flops  8·T·D²·L + 4·T·D·F·L + 4·T²·D·L + 31·T²·L + 20·T·D·L + 8·T·F·L + 2·T·D·Vocab + 16·T·L + 9·T·D + 9·T + 5·L + 2  = 137 GFLOP
   bytes  136·T²·L + …  = 3.77 GB
 
 ── Transformer.__call__   transformer.py:86   self 24.4%
    86 | def __call__[T](self, tokens: Int[T]) -> f32[T, Vocab]:
-   87 |     x = self.embed[tokens]                                f32[T,D]       3·T                           3.07 kFLOP   0.0%             2.11 MB
+   87 |     x = self.embed[tokens]                                f32[T,D]       3·T                           3.07 kFLOP   0.0%              2.11 MB    7 ops
    88 |     for block in self.blocks:  # identical blocks: one …
-   89 |         x = block(x)                                      f32[T,D]       ×L -                                       0.0%             calls 75.6%  277 MB
-   90 |     return self.norm(x) @ self.unembed                    f32[T,Vocab]   2·T·D·Vocab                   33.6 GFLOP  24.4% ██          131 MB
+   89 |         x = block(x)                                      f32[T,D]       ×L -                                       0.0%               277 MB    1 ops  calls 75.6%
+   90 |     return self.norm(x) @ self.unembed                    f32[T,Vocab]   2·T·D·Vocab                   33.6 GFLOP  24.4% ██            131 MB    1 ops
 
 ── MLP.__call__   transformer.py:63   self 37.7%
-   64 |     return jax.nn.gelu(x @ self.w1) @ self.w2             f32[T,D]       ×L 4·T·D·F·L + 8·T·F·L        51.7 GFLOP  37.7% ████        931 MB
+   64 |     return jax.nn.gelu(x @ self.w1) @ self.w2             f32[T,D]       ×L 4·T·D·F·L + 8·T·F·L        51.7 GFLOP  37.7% ████          931 MB   10 ops
 
 ── Attention.causal   transformer.py:44   self 19.0%
-   47 |     scores = q @ k.T / jnp.sqrt(q.shape[-1])              f32[4,T,T]     ×L 2·T²·D·L + 4·T²·L + L      12.9 GFLOP   9.4% █           428 MB
-   49 |     weights = jax.nn.softmax(jnp.where(mask, scores, -j…  f32[4,T,T]     ×L 24·T²·L + 4·T·L             302 MFLOP   0.2%             1.11 GB
-   50 |     return weights @ v                                    f32[4,T,D//4]  ×L 2·T²·D·L                   12.9 GFLOP   9.4% █           25.2 MB
+   47 |     scores = q @ k.T / jnp.sqrt(q.shape[-1])              f32[4,T,T]     ×L 2·T²·D·L + 4·T²·L + L      12.9 GFLOP   9.4% █             428 MB    7 ops
+   49 |     weights = jax.nn.softmax(jnp.where(mask, scores, -j…  f32[4,T,T]     ×L 24·T²·L + 4·T·L             302 MFLOP   0.2%              1.11 GB   15 ops
+   50 |     return weights @ v                                    f32[4,T,D//4]  ×L 2·T²·D·L                   12.9 GFLOP   9.4% █            25.2 MB    1 ops
 ...
 ```
 
@@ -71,11 +71,47 @@ Transformer.__call__   (sizes: T=1024, D=512, F=2048, Vocab=32000, L=12)
   to `expex.cost(f).flops`.
 - Lines inside a staged loop are multiplied by the loop's trip count and marked: `×L`
   for a loop over a list of modules, `×T` for `range(T)`.
-- The last column is the bytes the line's operations produce (data written, not peak
-  memory; for peak memory, use `expex.debug.memory`).
+- The bytes column is what the line's operations produce (data written, not peak
+  memory). The last is the line's operations in the traced program, counted once
+  even inside a loop: a line with hundreds is a Python loop unrolled while tracing,
+  and the profile says so in a note, as it does for large arrays captured as constants.
 - `profile.save("profile.html")`, or a notebook's rich display, gives a self-contained
   page. Each line has a heat map you can switch between FLOPs and bytes, and hovering
   over a line shows its formula. Each function is a collapsible section.
+
+Given arguments instead of sizes, `profile` traces the function on them, compiles it
+and runs it, and adds the measured time and XLA's memory figures. Any function works,
+`jax.grad` of one too, to see the backward pass:
+
+```python
+wide = Stack(jr.key(0), D=256, blocks=24)
+measured = expex.debug.profile(wide.__call__, jnp.ones((64, 256)))
+print(measured)
+measured.time["run"], measured.memory["temporaries"]   # seconds (the median of 5 runs), bytes
+expex.debug.profile(jax.grad(lambda m, x: m(x).sum()), wide, jnp.ones((64, 256)), repeat=1)
+```
+
+```
+Stack.__call__   (on the given arguments, 16 operations)
+  flops  205 MFLOP
+  bytes  23.6 MB
+  time   trace 17.9 ms · compile 198.2 ms · run 5.6 ms (first run 48.1 ms)
+  memory 6.49 MB = arguments 6.36 MB + outputs 65.5 kB + temporaries 65.5 kB (XLA's)
+
+── Stack.__call__   model.py:18   self 0.0%
+   18 | def __call__[B](self, x: f32[B, D]) -> f32[B, D]:
+   19 |     for block in self.blocks:      # identical blocks: …
+   20 |         x = block(x)                                      f32[64,256]    ×24 -                          0.0%              6.32 MB    4 ops  calls 100.0%
+   21 |     return x
+
+── Block.__call__   model.py:11   self 100.0%
+   11 | def __call__[B](self, x: f32[B, D]) -> f32[B, D]:
+   12 |     return x + self.act(x @ self.w + self.b)              f32[64,256]    ×24 205 MFLOP                100.0% ██████████   17.3 MB   12 ops
+```
+
+`.time` has `trace`, `compile`, `first_run` and `run`; `.memory` has `arguments`,
+`outputs`, `temporaries` and their `total`; `.count` is the number of operations.
+With sizes only, nothing runs and both are empty.
 
 ## Diagrams
 

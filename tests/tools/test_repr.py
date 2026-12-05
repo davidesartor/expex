@@ -52,6 +52,8 @@ class Pretty:
 
 
 def pretty(x) -> str:
+    if not hasattr(x, "_repr_pretty_"):
+        return repr(x)
     p = Pretty()
     x._repr_pretty_(p, False)
     return "".join(p.out)
@@ -66,31 +68,47 @@ def test_struct_html_is_a_tree_of_fields(stack):
     html = stack._repr_html_()
     assert html.startswith('<div class="txs" id="txt')
     assert "Stack[D=16]" in html and "6,528 parameters" in html and "26.1 kB" in html
-    assert "f32[16, 16]" in html and "f32[D, D]" in html  # the shape and the annotation
-    assert "list[24]" in html and "⋯ 20 more" in html  # long lists: first three and the last
-    assert html.count("Block[D=16]") == 4
-    assert 'class="shut"' in html and " hidden>" in html  # the list starts folded
+    assert "f32[D=16, D=16]" in html  # the shape, with the sizes named by the annotation
+    assert "24 × Block[D=16]" in html and "⋯ 20 more" in html  # identical layers: one row, then the first three and the last
+    assert 'class="shut"' in html and " hidden>" in html  # the layers start folded
     assert "&lt;function gelu&gt;" in html and "0x" not in html
+    assert '<svg class="h"' in html  # a histogram of each array's values
 
 
 def test_big_arrays_are_not_printed_small_ones_are():
     big = Block(jnp.ones((16, 16)), jnp.arange(16.0))
     small = Block(jnp.eye(2), jnp.array([1.5, -2.0]))
-    assert "15." not in big._repr_html_()  # no values of b (16 elements)
-    assert "[ 1.5, -2. ]" in small._repr_html_()
+    assert "15." not in repr(big) and "15." not in big._repr_html_()  # no values of b (16 elements)
+    assert "[ 1.5, -2. ]" in repr(small) and "[ 1.5, -2. ]" in small._repr_html_()
 
 
-def test_struct_pretty(stack):
-    text = pretty(stack)
-    assert text.splitlines()[0] == "Stack[D=16]   6,528 parameters · 26.1 kB"
-    assert "w        f32[16, 16]" in text and "⋯ 20 more" in text and "[23]" in text
-    assert len(text.splitlines()) < 30  # 24 blocks, not 24 × 4 lines
+def test_struct_print(stack):
+    text = repr(stack)
+    assert str(stack) == text
+    assert text.splitlines() == [
+        "Stack[D=16]                 6,528  26.1 kB",
+        "  blocks: 24 × Block[D=16]  6,528  26.1 kB",
+        "    w: f32[D=16, D=16]        256  1.02 kB",
+        "    b: f32[D=16]               16     64 B",
+        "    act: <function gelu>",
+    ]
+    assert pretty(stack) == text  # IPython's printer falls back to the same text
+
+
+def test_printing_keeps_equality_and_hashing():
+    @expex.struct
+    class Cfg:
+        n: int = 3
+        name: str = "a"
+
+    a, b = Cfg(), Cfg()
+    assert a == b and hash(a) == hash(b) and {a: 1}[b] == 1 and a != Cfg(4)
+    assert repr(a) == "Cfg\n  n: 3\n  name: 'a'"
 
 
 def test_struct_display_under_eval_shape():
     shapes = jax.eval_shape(lambda: Stack(jr.key(0), D=8, blocks=2))
-    html = shapes._repr_html_()
-    assert "f32[8, 8]" in html and "Stack[D=8]" in html
+    assert "f32[D=8, D=8]" in shapes._repr_html_() and "Stack[D=8]" in repr(shapes)
 
 
 def test_user_repr_html_is_kept():
@@ -163,7 +181,7 @@ def test_nothing_is_built_on_normal_calls():
         "from expex import f32\n"
         "@expex.struct\nclass L[D]:\n    w: f32[D, D] = 0.0\n"
         "    def __call__[B](self, x: f32[B, D]) -> f32[B, D]:\n        return x @ self.w\n"
-        "m = L(jr.key(0), D=4)\nm(jnp.ones((2, 4)))\nrepr(m)\n"
+        "m = L(jr.key(0), D=4)\nm(jnp.ones((2, 4)))\n"
         "try:\n    m(jnp.ones((2, 3)))\nexcept expex.ShapeError as e:\n    str(e)\n"
         "print('expex.tools.display' in sys.modules)\n"
     )

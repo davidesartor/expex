@@ -190,12 +190,13 @@ def _arrays(v: Any) -> list[Any]:
 class _Hook:
     """Installed as ``_fn.CALL_HOOK``: scopes every call and records what it was.
 
-    With ``stop``, the first ``ShapeError`` a call raises is recorded and turned
-    into ``_Stop``, so the trace ends there (see ``explain``).
+    With ``stop``, the first ``ShapeError`` (or other exception in ``catch``) a call
+    raises is recorded and turned into ``_Stop``, so the trace ends there (see ``explain``).
     """
 
-    def __init__(self, stop: bool = False) -> None:
+    def __init__(self, stop: bool = False, catch: Any = ShapeError) -> None:
         self.uid, self.depth, self.root = 0, 0, -1
+        self.catch = catch
         self.calls: dict[int, dict[str, Any]] = {}
         self.inputs: dict[str, str] = {}
         self.result: str | None = None  # the top call's result when it holds structs: `Pixel(rgb, disp, acc)`
@@ -267,6 +268,7 @@ class _Hook:
                     full.arguments[k] = _barrier(full.arguments[k])
                 self.inputs[k] = _brief(bound[k]) or ""
             args, kwargs = full.args, full.kwargs
+            bound = {k: full.arguments[k] for k in bound}  # a failure in the body is fed by the marked inputs
         if fn.name not in self.sources:
             try:
                 self.sources[fn.name] = textwrap.dedent(inspect.getsource(fn.raw))
@@ -289,10 +291,11 @@ class _Hook:
         except _Stop as s:
             self._carry(s, uid, bound)
             raise
-        except ShapeError as e:
-            if not self.stop or self.error is not None:
+        except Exception as e:
+            if not self.stop or self.error is not None or not isinstance(e, self.catch):
                 raise
-            self.error = dict(uid=uid, path=list(self.open), message=str(e), notes=list(getattr(e, "__notes__", ())))
+            self.error = dict(uid=uid, path=list(self.open), message=str(e), notes=list(getattr(e, "__notes__", ())),
+                              kind=type(e).__name__)  # fmt: skip
             stop = _Stop()
             self._carry(stop, uid, bound)
             raise stop from None
@@ -323,6 +326,15 @@ class _Hook:
         s.payload, s.at = xs, uid
 
 
+def _at(eqn: Any) -> tuple[str, int] | None:
+    """``(file, line)`` of the user code that made an equation (for editors: ``python -m expex diagram``)."""
+    try:
+        frame = _trace._user_frame(eqn) if eqn is not None else None
+    except Exception:
+        return None
+    return (frame.file_name, frame.start_line) if frame is not None else None
+
+
 class _Builder:
     """Walks the jaxpr into boxes (calls, loops), atoms (equations, inputs) and edges."""
 
@@ -333,7 +345,8 @@ class _Builder:
         self.fail = -1  # the failing call's box (see ``error``)
         self.error: dict[str, Any] | None = None
         self.boxes: list[dict[str, Any]] = []
-        self.atoms: list[list[Any]] = []  # [box, label or None (passed through), kind, primitive]
+        #: [box, label or None (passed through), kind, primitive, (file, line) of the user code or None]
+        self.atoms: list[list[Any]] = []
         self.sums: dict[Any, tuple[int, int]] = {}  # a reduce_sum's result (through reshapes) -> (atom, count)
         self.within: list[str] = []  # the names of the jit-ed functions being walked (``_var``, ...)
         self.made: dict[Any, str] = {}  # each variable's primitive
@@ -362,7 +375,7 @@ class _Builder:
 
     def atom(self, box: int, label: str | None, kind: str, ins: list[Any], env: dict[Any, list[int]], eqn: Any = None) -> int:  # fmt: skip
         me = len(self.atoms)
-        self.atoms.append([box, label, kind, eqn.primitive.name if eqn is not None else ""])
+        self.atoms.append([box, label, kind, eqn.primitive.name if eqn is not None else "", _at(eqn)])
         if self.flops is not None:
             n = _cost.flops(types.SimpleNamespace(eqns=[eqn]), []).value if eqn is not None else 0
             self.flops.append(float(n or 0) * self.mult)
@@ -395,18 +408,18 @@ class _Builder:
             elif name == "optimization_barrier":  # between unrolled layers (staging/loops.py): the values themselves
                 outs = srcs(eqn.invars)
             elif name == "scan":
-                loop = self.box(b, "loop", f"× {self.length(p['length'])}")
+                loop = self.box(b, "loop", f"× {self.length(p['length'])}", at=_at(eqn))
                 mult, self.mult = self.mult, self.mult * (p["length"] if isinstance(p["length"], int) else 1)
                 outs = self.sub(p["jaxpr"], loop, srcs(eqn.invars))
                 self.mult = mult
             elif name == "cond":
-                box = self.box(b, "loop", "if" if len(p["branches"]) == 2 else "switch")
+                box = self.box(b, "loop", "if" if len(p["branches"]) == 2 else "switch", at=_at(eqn))
                 self.atom(box, "condition", "op", eqn.invars[:1], env)
                 names = ["else", "then"] if len(p["branches"]) == 2 else [f"case {i}" for i in range(len(p["branches"]))]
                 results = [self.sub(br, self.box(box, "loop", n), srcs(eqn.invars[1:])) for n, br in zip(names, p["branches"])]  # fmt: skip
                 outs = [sum(r, []) for r in zip(*results)]
             elif name == "while":
-                box, nc, nb = self.box(b, "loop", "while"), p["cond_nconsts"], p["body_nconsts"]
+                box, nc, nb = self.box(b, "loop", "while", at=_at(eqn)), p["cond_nconsts"], p["body_nconsts"]
                 init = srcs(eqn.invars[nc + nb :])
                 cj = p["cond_jaxpr"].jaxpr
                 cenv = dict(zip(cj.invars, srcs(eqn.invars[:nc]) + init))
@@ -485,7 +498,7 @@ class _Builder:
         for uid in err["path"]:  # the calls open when it failed, outermost first
             if uid != self.hook.root:
                 box = self.call(box, uid, False)
-        label = None if box >= 0 else "✗ ShapeError"  # the root itself failed: a node of its own
+        label = None if box >= 0 else f"✗ {err.get('kind', 'ShapeError')}"  # the root itself failed: a node of its own
         me = self.atom(box, label, "op", outvars, env)
         self.fail = box
         lines = err["message"].splitlines()
@@ -1894,9 +1907,9 @@ def _states(m: dict[str, Any], budget: int = 40) -> tuple[dict[str, str], dict[s
     return svgs, clicks, depths
 
 
-def _page(m: dict[str, Any]) -> str:
-    """The interactive page: every view's SVG, and the boxes' details, in one HTML file."""
-    svgs, clicks, depths = _states(m)
+def _page(m: dict[str, Any], budget: int = 40) -> str:
+    """The interactive page: every view's SVG (up to ``budget`` views), and the boxes' details, in one HTML file."""
+    svgs, clicks, depths = _states(m, budget)
     start = ",".join(map(str, sorted(_opened(m))))
     boxes = [dict(name=b["l"], k=b["k"], sig=b.get("sig", ""), loc=b.get("loc", ""), ins=b.get("ins", ""),
                   outs=b.get("outs", ""), src=b.get("src", ""), vectorize=b.get("vectorize", False),
@@ -2335,10 +2348,10 @@ def _timed(target: Any, args: tuple[Any, ...], kwargs: dict[str, Any], runs: int
     return Diagram(model)
 
 
-def _explain(target: Any, args: tuple[Any, ...], kwargs: dict[str, Any], depth: int = 1) -> Diagram:
+def _explain(target: Any, args: tuple[Any, ...], kwargs: dict[str, Any], depth: int = 1, catch: Any = ShapeError) -> Diagram:  # fmt: skip
     arrays, put = _split(args, kwargs)
     shapes = [jax.ShapeDtypeStruct(x.shape, x.dtype) for x in arrays]
-    hook = _Hook(stop=True)
+    hook = _Hook(stop=True, catch=catch)
 
     def _expex_explain(*xs: Any) -> Any:
         a, k = put(xs)
@@ -2358,6 +2371,24 @@ def _explain(target: Any, args: tuple[Any, ...], kwargs: dict[str, Any], depth: 
     b.walk(jaxpr.jaxpr, -1, env)
     b.stopped(jaxpr.jaxpr.outvars, env)
     return Diagram(b.model(_name(target, hook), depth))
+
+
+def _explain_traced(target: Any, depth: int = 1, **sizes: Any) -> Diagram | None:
+    """Where ``target`` fails on the symbolic sizes ``diagram(target)`` traces with: ``explain`` on the
+    prover's abstract arguments, stopped at the call that raises (any exception, not only a
+    ``ShapeError``). None when it traces without an error. For ``python -m expex diagram``."""
+    from jax import export
+
+    s = _trace.resolve(target, dict(sizes), "draw")
+    var_rank = {v[1:]: 1 for v in s.f.input_names if v.startswith("*")}
+    preset = {k: int(v) for k, v in s.sizes.items() if k not in s.static_kw}
+    new = lambda: _trace.Sizes(export.SymbolicScope(s.scope), None, var_rank, {**preset, **s.statics}, 3)  # noqa: E731
+    _, ctx, err = _trace.attempt(s.f, s.fixed, s.abstract, new)
+    if err is None:
+        return None
+    ordered = {n: ctx.arguments[n] for n in s.f.params if n in ctx.arguments}
+    ba = inspect.BoundArguments(s.f._sig, ordered)  # type: ignore[arg-type]
+    return _explain(s.f, ba.args, ba.kwargs, depth, catch=Exception)
 
 
 class _LazyDiagram(Diagram):

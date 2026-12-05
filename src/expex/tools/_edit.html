@@ -1,0 +1,412 @@
+<!-- The editor added to _diagram.html by tools/edit.py (page_html): a style sheet, the palette, and a script
+     that draws the edit layer over the diagram (edges to drop modules on, ports to wire) and talks to the server.
+     The three parts are separated by the BODY and SCRIPT markers. -->
+<style>
+  :root { --good: #1a7f37; --warn: #9a6700; }
+  :root[data-theme="dark"] { --good: #3fb950; --warn: #d29922; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --good: #3fb950; --warn: #d29922; } }
+  #palette { width: 250px; flex: none; border-right: 1px solid var(--border); background: var(--panel); display: flex;
+             flex-direction: column; min-height: 0; }
+  #palette h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 10px 12px 4px; }
+  #xe-search { margin: 0 10px 6px; font: inherit; font-size: 13px; padding: 4px 8px; border-radius: 6px; color: var(--fg);
+               background: var(--bg); border: 1px solid var(--border); }
+  #xe-list { overflow: auto; flex: 1; padding: 0 8px 10px; }
+  .xe-entry { border: 1px solid var(--border); background: var(--bg); border-radius: 6px; padding: 5px 8px; margin: 5px 0;
+              cursor: grab; user-select: none; touch-action: none; }
+  .xe-entry:hover { border-color: var(--accent); }
+  .xe-entry b { font-size: 13px; }
+  .xe-entry code { display: block; font: 11px/1.35 "JetBrains Mono", Menlo, Consolas, monospace; color: var(--muted);
+                   word-break: break-word; }
+  .xe-entry small { color: var(--muted); font-size: 11px; }
+  .xe-entry.ok { border-color: var(--good); } .xe-entry.maps { border-color: var(--warn); }
+  .xe-entry.bad { opacity: .45; }
+  #xe-ghost { position: fixed; z-index: 20; pointer-events: none; padding: 4px 10px; border-radius: 6px; font-size: 13px;
+              background: var(--accent); color: var(--bg); box-shadow: 0 4px 14px rgba(0,0,0,.25); }
+  #xe-status { font-size: 12px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--border); }
+  #xe-status.ok { color: var(--good); border-color: var(--good); } #xe-status.bad { color: var(--bad); border-color: var(--bad); }
+  #stage .xe-edge { fill: none; stroke: transparent; stroke-width: 12px; pointer-events: stroke; stroke-linecap: round; }
+  #stage .xe-edge:hover { stroke: var(--accent); stroke-opacity: .22; }
+  #stage .xe-edge.ok { stroke: var(--good); stroke-opacity: .35; } #stage .xe-edge.maps { stroke: var(--warn); stroke-opacity: .35; }
+  #stage .xe-edge.bad { stroke: var(--bad); stroke-opacity: .18; } #stage .xe-edge.hot { stroke-opacity: .7; }
+  #stage .xe-port { fill: var(--bg); stroke: var(--muted); stroke-width: 1.2px; cursor: crosshair; }
+  #stage .xe-port.out:hover, #stage .xe-port.in:hover { stroke: var(--accent); stroke-width: 2px; }
+  #stage .xe-port.ok { fill: var(--good); stroke: var(--good); } #stage .xe-port.maps { fill: var(--warn); stroke: var(--warn); }
+  #stage .xe-port.bad { fill: var(--bad); stroke: var(--bad); } #stage .xe-port.same { fill: var(--muted); }
+  #stage .xe-port.hot { stroke: var(--fg); stroke-width: 2.5px; }
+  #stage .xe-wire { fill: none; stroke: var(--accent); stroke-width: 1.6px; stroke-dasharray: 4 3; pointer-events: none; }
+  #stage g.nd.xe-ok > rect { stroke: var(--good) !important; stroke-width: 2.5px !important; }
+  #stage g.nd.xe-maps > rect { stroke: var(--warn) !important; stroke-width: 2.5px !important; }
+  #stage g.nd.xe-bad { opacity: .55; }
+  #stage g.nd.xe-ro > rect { stroke-dasharray: 3 2; }
+  aside { width: 420px; }
+  aside .xe-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+  aside .xe-actions input { font: inherit; font-size: 13px; padding: 2px 6px; width: 120px; color: var(--fg); background: var(--bg);
+                            border: 1px solid var(--border); border-radius: 6px; }
+  button.primary { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+  .xe-ro { color: var(--warn); font-size: 13px; }
+  .xe-refused { border: 1px solid var(--bad); border-radius: 6px; padding: 8px 10px; margin: 8px 0; }
+  .xe-refused h2 { color: var(--bad); }
+  table.xe-m { border-collapse: collapse; font-size: 12px; width: 100%; margin: 6px 0; }
+  table.xe-m td { border-top: 1px solid var(--border); padding: 3px 4px; vertical-align: top; }
+  table.xe-m td:first-child { color: var(--muted); white-space: nowrap; }
+  table.xe-m code { font: 11px/1.35 "JetBrains Mono", Menlo, monospace; }
+  ul.xe-checks { list-style: none; padding: 0; margin: 6px 0; font-size: 13px; }
+  ul.xe-checks li::before { content: "✓ "; color: var(--good); font-weight: 700; }
+  ul.xe-checks li.bad::before { content: "✗ "; color: var(--bad); }
+  pre.xe-diff { white-space: pre; font-size: 11.5px; }
+  pre.xe-diff .a { color: var(--good); } pre.xe-diff .d { color: var(--bad); } pre.xe-diff .h { color: var(--muted); }
+  .xe-notes { font-size: 12px; color: var(--muted); padding-left: 18px; }
+  .xe-busy { color: var(--muted); font-style: italic; }
+</style>
+<!--BODY-->
+  <nav id="palette">
+    <h3>Modules</h3>
+    <input id="xe-search" type="search" placeholder="Search modules and functions" aria-label="Search modules">
+    <div id="xe-list"></div>
+  </nav>
+<!--SCRIPT-->
+<script>
+(() => {
+  const NS = "http://www.w3.org/2000/svg";
+  const $ = s => document.querySelector(s);
+  const list = $("#xe-list"), search = $("#xe-search");
+  let S = null, sel = null, drag = null, busy = false, last = null;
+  const bySvg = {};
+  const api = async (path, body) => {
+    const r = await fetch(path, body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : {});
+    return r.json();
+  };
+  const fname = p => p.split(/[\\/]/).pop();
+
+  // -- the header: the target, the proof's status; the diagram page's depth control does not apply
+  $("#depth").closest("label").hidden = true;
+  const hint = document.querySelector("header span.hint");
+  hint.textContent = "Drag a module onto an arrow to insert it · drag a block's ○ output to an input to rewire · click a block for its actions";
+  const tsel = document.createElement("select");
+  tsel.id = "xe-target"; tsel.title = "What to edit";
+  $("header h1").after(tsel);
+  const status = document.createElement("span");
+  status.id = "xe-status";
+  tsel.after(status);
+  tsel.addEventListener("change", () => { sel = null; load(tsel.value); });
+
+  // -- the diagram page's functions, extended: every redraw gets the edit layer; clicks select
+  const baseShow = show;
+  show = function (k, anchor) {
+    baseShow(k, anchor);
+    if (!anchor) fit();
+    decorate();
+  };
+  function fit() {  // the whole graph, as large as fits (the diagram page stops at 1.5x)
+    const svg = stage.querySelector("svg"), m = /viewBox="([^"]+)"/.exec(M.svgs[key] || "");
+    if (!svg || !m || !stage.clientWidth) return;
+    const [, , w, h] = m[1].split(/[ ,]+/).map(Number), W = stage.clientWidth, H = stage.clientHeight;
+    const s = Math.min(W * 0.94 / w, H * 0.8 / h, 2.4);
+    base = {x: (w - W / s) / 2, y: (h - H / s) / 2, w: W / s, h: H / s};
+    vb = {...base};
+    setViewBox();
+  }
+  details = i => { const n = Object.values(S ? S.nodes : {}).find(n => n.svg === "b" + i); if (n) select(n.id); };
+  intro = () => overview();
+  const baseDescribe = describe;
+  describe = g => {
+    const n = S && bySvg[g.dataset.id];
+    if (!n) return baseDescribe(g);
+    const ins = n.slots.map(s => S.slots[s].type || "?").join(", ");
+    return [n.label, (ins ? ins + " → " : "") + (n.type || "?"), n.code || "", n.editable ? "click for its actions" : "read-only: " + n.why]
+      .filter(Boolean).join("\n");
+  };
+  stage.addEventListener("click", ev => {
+    if (moved) return;
+    const g = ev.target.closest && ev.target.closest("g.nd");
+    if (g && bySvg[g.dataset.id]) select(bySvg[g.dataset.id].id);
+  });
+
+  async function load(target) {
+    const st = await api("/api/state" + (target ? "?target=" + encodeURIComponent(target) : ""));
+    if (st.fatal) { panel.innerHTML = `<div class="xe-refused"><h2>Cannot edit</h2><pre class="msg">${esc(st.fatal)}</pre></div>`; return; }
+    S = st;
+    for (const k of Object.keys(bySvg)) delete bySvg[k];
+    for (const n of Object.values(S.nodes)) bySvg[n.svg] = n;
+    Object.assign(M, S.M);
+    $("header h1").textContent = fname(S.file);
+    document.title = `${fname(S.file)}:${S.target} · expex edit`;
+    tsel.innerHTML = "";
+    for (const t of S.targets) tsel.add(new Option(t, t, false, t === S.target));
+    const m = S.metrics;
+    status.className = m.proved ? "ok" : "bad";
+    status.textContent = (m.proved ? "✓ proved" : "✗ not proved") + (m.count != null ? ` · ${m.count.toLocaleString()} parameters` : "");
+    status.title = m.report || "";
+    if (sel && !S.nodes[sel]) sel = null;
+    vb = null;
+    show(M.start);
+    palette();
+    if (sel) select(sel); else overview();
+  }
+
+  // -- the palette
+  function palette() {
+    const q = search.value.trim().toLowerCase();
+    list.innerHTML = "";
+    for (const e of S.palette) {
+      if (q && !(e.ref + " " + e.sig + " " + e.module).toLowerCase().includes(q)) continue;
+      const d = document.createElement("div");
+      d.className = "xe-entry"; d.dataset.entry = e.id;
+      d.title = (e.doc ? e.doc + "\n" : "") + "drag onto an arrow to insert, onto a block to swap";
+      d.innerHTML = `<b>${esc(e.ref)}</b> <small>${e.kind === "fn" ? "function" : "module"}${e.module.startsWith("_expex_edit") ? "" : " · " + esc(e.module)}</small><code>${esc(e.sig)}</code>`;
+      d.addEventListener("pointerdown", ev => startEntry(ev, e));
+      list.append(d);
+    }
+    if (!list.children.length) list.innerHTML = `<p class="hint" style="padding:0 6px">No @expex.struct or @expex.fn ${q ? "matches" : "is importable here"}.</p>`;
+  }
+  search.addEventListener("input", palette);
+
+  // -- the edit layer: a wide invisible stroke over each edge, an output port per block, an input port per slot
+  function decorate() {
+    const svg = stage.querySelector("svg");
+    if (!S || !svg) return;
+    const layer = document.createElementNS(NS, "g");
+    layer.id = "xe-layer";
+    for (const e of S.edges) {
+      if (!e.pts.length) continue;
+      const p = document.createElementNS(NS, "path");
+      p.setAttribute("d", "M" + e.pts.map(q => q.join(",")).join(" L"));
+      p.setAttribute("class", "xe-edge");
+      p.dataset.edge = e.id;
+      p.addEventListener("mousemove", ev => tipAt(ev, edgeTip(e)));
+      p.addEventListener("mouseleave", () => { if (!drag) tip.hidden = true; });
+      layer.append(p);
+    }
+    for (const n of Object.values(S.nodes)) {
+      const g = stage.querySelector(`g.nd[data-id="${n.svg}"]`);
+      if (g && !n.editable) g.classList.add("xe-ro");
+      if (!n.rect) continue;
+      const [x, y, w, h] = n.rect;
+      if (n.kind !== "out") port(layer, x + w + (n.kind === "in" ? 4 : 0), y + h / 2, "out", {node: n.id});
+      const span = Math.max(h, 9 * n.slots.length), top = y + h / 2 - span / 2;  // small nodes (a +): ports spread past them
+      n.slots.forEach((s, k) => port(layer, x - (n.kind === "out" ? 4 : n.slots.length > 1 && h < 20 ? 3 : 0), top + span * (k + 1) / (n.slots.length + 1), "in", {slot: s}));
+    }
+    svg.append(layer);
+    if (sel && S.nodes[sel]) { const g = stage.querySelector(`g.nd[data-id="${S.nodes[sel].svg}"]`); if (g) g.classList.add("sel"); }
+  }
+  function port(layer, x, y, kind, data) {
+    const c = document.createElementNS(NS, "circle");
+    c.setAttribute("cx", x); c.setAttribute("cy", y); c.setAttribute("r", 3.6);
+    c.setAttribute("class", "xe-port " + kind);
+    Object.assign(c.dataset, data);
+    if (kind === "out") c.addEventListener("pointerdown", ev => startWire(ev, data.node));
+    c.addEventListener("mousemove", ev => {
+      if (drag) return;
+      const t = kind === "out" ? `${S.nodes[data.node].label} → ${S.nodes[data.node].type || "?"}\ndrag to an input to rewire`
+        : `${slotName(data.slot)}: ${S.slots[data.slot].type || "?"}\n${S.slots[data.slot].code}`;
+      tipAt(ev, t);
+    });
+    c.addEventListener("mouseleave", () => { if (!drag) tip.hidden = true; });
+    layer.append(c);
+  }
+  function slotName(id) {
+    const s = S.slots[id], n = S.nodes[s.node];
+    return n.kind === "out" ? "the return value" : `${s.name.startsWith("arg") ? "input " + (+s.name.slice(3) + 1) : s.name} of ${n.label}`;
+  }
+  function edgeTip(e) {
+    const s = S.slots[e.slot], u = S.nodes[e.u], v = S.nodes[e.v];
+    const c = drag && drag.compat && drag.compat.edges && drag.compat.edges[e.id];
+    return `${u.label} → ${v.label}\n${e.type || "?"}` + (c ? `\n${c.status === "ok" ? "✓" : c.status === "maps" ? "↻" : "✗"} ${c.text}` : "\ndrop a module here to insert it");
+  }
+  function tipAt(ev, text) {
+    tip.textContent = text; tip.hidden = !text;
+    tip.style.left = Math.max(4, Math.min(ev.clientX + 14, innerWidth - tip.offsetWidth - 8)) + "px";
+    tip.style.top = Math.max(4, Math.min(ev.clientY + 14, innerHeight - tip.offsetHeight - 8)) + "px";
+  }
+
+  // -- dragging a module from the palette: edges and blocks light up by whether it fits
+  async function startEntry(ev, e) {
+    if (ev.button !== 0 || busy) return;
+    ev.preventDefault();
+    const ghost = document.createElement("div");
+    ghost.id = "xe-ghost"; ghost.textContent = e.ref;
+    document.body.append(ghost);
+    drag = {kind: "entry", entry: e, ghost, compat: null, x: ev.clientX, y: ev.clientY};
+    moveGhost(ev);
+    const c = await api("/api/check", {kind: "insert", entry: e.id});
+    if (!drag || drag.entry !== e) return;
+    drag.compat = c;
+    for (const p of stage.querySelectorAll(".xe-edge")) p.classList.add(((c.edges || {})[p.dataset.edge] || {}).status || "bad");
+    for (const [id, f] of Object.entries(c.nodes || {})) {
+      const g = stage.querySelector(`g.nd[data-id="${S.nodes[id].svg}"]`);
+      if (g && f.status !== "bad") g.classList.add("xe-" + f.status);
+    }
+    hover(drag.x, drag.y);
+  }
+  function moveGhost(ev) { if (drag && drag.ghost) { drag.ghost.style.left = ev.clientX + 14 + "px"; drag.ghost.style.top = ev.clientY - 34 + "px"; } }
+  function hit(x, y) {
+    const el = document.elementFromPoint(x, y);
+    if (!el || !stage.contains(el)) return {};
+    const edge = el.closest(".xe-edge"), g = el.closest("g.nd"), p = el.closest(".xe-port.in");
+    return {edge: edge && S.edges.find(e => e.id === edge.dataset.edge), edgeEl: edge, node: g && bySvg[g.dataset.id], slot: p && p.dataset.slot, portEl: p};
+  }
+  function hover(x, y) {
+    stage.querySelectorAll(".hot").forEach(el => el.classList.remove("hot"));
+    const h = hit(x, y), fake = {clientX: x, clientY: y};
+    if (drag.kind === "entry") {
+      if (h.edge) { h.edgeEl.classList.add("hot"); tipAt(fake, edgeTip(h.edge)); }
+      else if (h.node && drag.compat && drag.compat.nodes && drag.compat.nodes[h.node.id]) {
+        const f = drag.compat.nodes[h.node.id];
+        tipAt(fake, `swap ${h.node.label} for ${drag.entry.ref}\n${f.status === "bad" ? "✗" : f.status === "maps" ? "↻" : "✓"} ${f.text}`);
+      } else tip.hidden = true;
+    } else {
+      let slot = h.slot;
+      if (!slot && h.node && h.node.slots.length === 1) slot = h.node.slots[0];
+      drag.slot = slot;
+      const el = slot && stage.querySelector(`.xe-port.in[data-slot="${slot}"]`);
+      if (el) el.classList.add("hot");
+      const f = slot && drag.compat && drag.compat.slots[slot];
+      if (slot) tipAt(fake, slotName(slot) + (f ? `\n${f.status === "bad" ? "✗" : f.status === "maps" ? "↻" : f.status === "same" ? "=" : "✓"} ${f.text}` : ""));
+      else tip.hidden = true;
+      const svg = stage.querySelector("svg"), pt = svg.createSVGPoint();
+      pt.x = x; pt.y = y;
+      const q = pt.matrixTransform(svg.getScreenCTM().inverse());
+      drag.line.setAttribute("d", `M${drag.x0},${drag.y0} L${q.x},${q.y}`);
+    }
+  }
+  addEventListener("pointermove", ev => {
+    if (!drag) return;
+    drag.x = ev.clientX; drag.y = ev.clientY;
+    moveGhost(ev);
+    hover(ev.clientX, ev.clientY);
+  });
+  addEventListener("pointerup", async ev => {
+    if (!drag) return;
+    const d = drag, h = hit(ev.clientX, ev.clientY);
+    endDrag();
+    if (d.kind === "entry") {
+      if (h.edge) await propose({op: "insert", edge: h.edge.id, entry: d.entry.id});
+      else if (h.node && (h.node.kind === "call" || h.node.kind === "fn")) await propose({op: "swap", node: h.node.id, entry: d.entry.id});
+    } else if (d.slot) await propose({op: "rewire", source: d.from, slot: d.slot});
+  });
+  addEventListener("keydown", ev => {
+    if (ev.key === "Escape" && drag) endDrag();
+    if ((ev.key === "Delete" || ev.key === "Backspace") && sel && document.activeElement.tagName !== "INPUT") propose({op: "delete", node: sel});
+  });
+  function endDrag() {
+    if (!drag) return;
+    if (drag.ghost) drag.ghost.remove();
+    if (drag.line) drag.line.remove();
+    stage.querySelectorAll(".xe-edge, .xe-port").forEach(el => el.classList.remove("ok", "maps", "bad", "same", "hot", "unknown"));
+    stage.querySelectorAll("g.nd").forEach(g => g.classList.remove("xe-ok", "xe-maps", "xe-bad"));
+    tip.hidden = true;
+    drag = null;
+  }
+
+  // -- dragging a wire from an output port: inputs light up by whether the value fits
+  async function startWire(ev, from) {
+    if (ev.button !== 0 || busy) return;
+    ev.stopPropagation(); ev.preventDefault();
+    const c = ev.target, line = document.createElementNS(NS, "path");
+    line.setAttribute("class", "xe-wire");
+    $("#xe-layer").append(line);
+    drag = {kind: "wire", from, line, x0: +c.getAttribute("cx"), y0: +c.getAttribute("cy"), compat: null, x: ev.clientX, y: ev.clientY};
+    const r = await api("/api/check", {kind: "wire", from});
+    if (!drag || drag.from !== from) return;
+    drag.compat = r;
+    for (const p of stage.querySelectorAll(".xe-port.in")) p.classList.add((r.slots[p.dataset.slot] || {}).status || "unknown");
+    hover(drag.x, drag.y);
+  }
+
+  // -- proposals: the diff and the checks, then apply
+  async function propose(req) {
+    if (busy) return;
+    busy = true;
+    panel.innerHTML = `<p class="xe-busy">Checking the edit: importing the edited file and proving it…</p>`;
+    try { last = await api("/api/propose", req); } finally { busy = false; }
+    proposal(last);
+  }
+  const fmt = x => x == null ? "–" : typeof x === "number" ? x.toLocaleString() : esc(x);
+  function metrics(b, a) {
+    const row = (name, f) => `<tr><td>${name}</td><td>${f(b)}${a ? ` → <b>${f(a)}</b>` : ""}</td></tr>`;
+    const sizes = Object.entries((a || b).sizes || {}).map(([k, v]) => `${k}=${v}`).join(" ");
+    return `<table class="xe-m">` + row("proof", m => m.proved ? "proved" : m.proved === false ? "fails" : "–")
+      + row("parameters", m => fmt(m.count)) + row("formula", m => `<code>${fmt(m.params)}</code>`)
+      + row("FLOPs", m => `<code>${fmt(m.flops)}</code>`) + `<tr><td>at</td><td class="hint">${esc(sizes)}</td></tr></table>`;
+  }
+  function diffHtml(d) {
+    return d.split("\n").map(l => `<span class="${l.startsWith("@@") || l.startsWith("---") || l.startsWith("+++") ? "h" : l[0] === "+" ? "a" : l[0] === "-" ? "d" : ""}">${esc(l)}</span>`).join("\n");
+  }
+  function proposal(p) {
+    const checks = (p.checks || []).map(c => `<li class="${c.ok ? "" : "bad"}" title="${esc(c.detail)}">${esc(c.name)}${c.ok || !c.detail ? "" : `<pre class="msg">${esc(c.detail)}</pre>`}</li>`).join("");
+    const notes = (p.notes || []).length ? `<ul class="xe-notes">${p.notes.map(n => `<li>${esc(n)}</li>`).join("")}</ul>` : "";
+    if (!p.ok) {
+      panel.innerHTML = `<div class="xe-refused" id="xe-refused"><h2>✗ Refused: ${esc(p.op)}</h2>${p.what ? `<p>${esc(p.what)}</p>` : ""}`
+        + `<pre class="msg">${esc(p.reason)}</pre>${checks ? `<ul class="xe-checks">${checks}</ul>` : ""}</div>`
+        + (p.diff ? `<p class="hint">The edit it would have made (not written):</p><pre class="xe-diff">${diffHtml(p.diff)}</pre>` : "")
+        + `<p class="hint">Nothing was written.</p><div class="xe-actions"><button id="xe-back">Back</button></div>`;
+      $("#xe-back").onclick = () => sel ? select(sel) : overview();
+      return;
+    }
+    panel.innerHTML = `<h2>Proposed: ${esc(p.what)}</h2><ul class="xe-checks">${checks}</ul>${notes}`
+      + metrics(p.before, p.after)
+      + `<div class="xe-actions"><button class="primary" id="xe-apply">Apply to ${esc(fname(S.file))}</button><button id="xe-discard">Discard</button></div>`
+      + `<pre class="xe-diff" id="xe-diffbox">${diffHtml(p.diff)}</pre>`;
+    $("#xe-apply").onclick = apply;
+    $("#xe-discard").onclick = () => sel ? select(sel) : overview();
+  }
+  async function apply() {
+    const r = await api("/api/apply", {token: last.token});
+    if (!r.ok) {
+      panel.innerHTML = `<div class="xe-refused" id="xe-refused"><h2>✗ Not applied</h2><pre class="msg">${esc(r.reason)}</pre></div>`
+        + `<p class="hint">The file on disk was left as it is. The graph below is reloaded from it.</p>`;
+      const keep = panel.innerHTML;
+      await load(S.target);
+      panel.innerHTML = keep;
+      return;
+    }
+    sel = null;
+    await load(S.target);
+    panel.innerHTML = `<h2>✓ Applied: ${esc(r.what)}</h2><p class="muted">The file was written, read back, and the graph redrawn from it.</p>`
+      + metrics(r.before, r.after) + `<pre class="msg">${esc(r.after.report || "")}</pre>`;
+  }
+
+  // -- the side panel: the target, or the selected block and what can be done to it
+  function overview() {
+    if (!S) return;
+    const ro = S.regions.length ? `<p class="xe-ro">Loops and branches (${S.regions.map(r => esc(r.kind)).join(", ")}) are drawn as panels; the blocks inside them are read-only in this prototype: edit those in the source.</p>` : "";
+    panel.innerHTML = `<h2>${esc(S.target)}</h2><p class="muted">${esc(S.file)}</p>`
+      + `<p>Every edit here is an edit of the source: you see the diff and the checks first, and it is written only when you apply it.</p>${ro}`
+      + (S.error ? `<div class="xe-refused"><pre class="msg">${esc(S.error)}</pre></div>` : "")
+      + (S.notes.length ? `<ul class="xe-notes">${S.notes.map(n => `<li>${esc(n)}</li>`).join("")}</ul>` : "")
+      + metrics(S.metrics) + `<pre class="msg">${esc(S.metrics.report || "")}</pre>`;
+  }
+  function select(id) {
+    sel = id;
+    const n = S.nodes[id];
+    stage.querySelectorAll("g.sel").forEach(g => g.classList.remove("sel"));
+    const g = stage.querySelector(`g.nd[data-id="${n.svg}"]`);
+    if (g) g.classList.add("sel");
+    const ins = n.slots.map(s => `${esc(S.slots[s].name)}: ${esc(S.slots[s].type || "?")}`).join(", ");
+    let html = `<h2>${esc(n.label)}</h2><p class="muted">${n.line ? "line " + n.line + " · " : ""}${ins ? ins + " → " : ""}${esc(n.type || "?")}</p>`
+      + (n.code ? `<pre>${esc(n.code)}</pre>` : "");
+    if (!n.editable) html += `<p class="xe-ro">Read-only: ${esc(n.why)}</p>`;
+    else {
+      const acts = [];
+      if (n.kind === "call" || n.kind === "fn") acts.push(`<button id="xe-del">Delete</button>`, `<button id="xe-res">Wrap in a residual</button>`);
+      if (n.kind === "op" && n.label === "+") acts.push(`<button id="xe-del">Remove this residual add</button>`);
+      if (n.field) acts.push(`<input id="xe-name" value="${esc(n.field)}" aria-label="Field name"><button id="xe-ren">Rename</button>`);
+      html += acts.length ? `<div class="xe-actions">${acts.join("")}</div>` : `<p class="hint">Wire its output elsewhere by dragging from its ○ port.</p>`;
+      if (n.kind === "call" || n.kind === "fn") html += `<p class="hint">Swap: drag a module from the palette onto this block. Compatible ones are outlined in the palette.</p>`;
+    }
+    panel.innerHTML = html;
+    const on = (s, f) => { const b = $(s); if (b) b.onclick = f; };
+    on("#xe-del", () => propose({op: "delete", node: id}));
+    on("#xe-res", () => propose({op: "residual", node: id}));
+    on("#xe-ren", () => propose({op: "rename", node: id, name: $("#xe-name").value.trim()}));
+    list.querySelectorAll(".xe-entry").forEach(d => d.classList.remove("ok", "maps", "bad"));
+    if (n.editable && (n.kind === "call" || n.kind === "fn")) api("/api/check", {kind: "swap", node: id}).then(r => {
+      if (sel !== id) return;
+      list.querySelectorAll(".xe-entry").forEach(d => { const f = r.entries[d.dataset.entry]; if (f) { d.classList.add(f.status); d.title = f.text; } });
+    });
+  }
+
+  window.expexEdit = {state: () => S, load};  // for scripts driving the page (tests, screenshots)
+  load();
+})();
+</script>

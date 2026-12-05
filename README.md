@@ -50,9 +50,6 @@ attend(): argument `k` does not match its annotation.
     received     f32[5, 3, 4]
 
     B is 2 (from `q: f32[2, 3, 4]`), but axis 0 of `k` is 5.
-
-    attend[B, T, S, D](q: f32[B, T, D], k: f32[B, S, D]) -> f32[B, T, S]
-    defined at example.py:2
   see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex101
 ```
 
@@ -125,6 +122,7 @@ Stack.__call__   (sizes: D, L)
 |---|---|---|
 | `f32[T + 1]`, `f32[heads, D // heads]`, `def f[R = 6]`, `x.sum(T)` | derived and fixed sizes, axes by name; helpers defined inside a call see its sizes | [Functions](docs/functions.md#sizes-and-axes-by-name) |
 | plain `if`, `while`, `for` | on traced values, become `lax.cond`, `lax.while_loop`, `lax.scan` | [Functions](docs/functions.md#plain-python-on-traced-values) |
+| `print(expex.explain(f))` | what expex did with a function: its sizes, options, how each statement was staged, the proof | [Debugging](docs/debugging.md) |
 | `expex.prove(f)`, `python -m expex pkg/ --watch`, `pytest --expex pkg` | shapes proved for every size, also on save and in CI | [Functions](docs/functions.md#proofs-without-data), [CLI](docs/tools.md) |
 | `expex.cost(f)`, `expex.debug.profile(f)` | FLOPs and parameters as formulas in the sizes, also per source line | [Cost](docs/cost-and-diagrams.md) |
 | `expex.diagram(f)`, `.timed(model, x)`, `e.diagram` | the diagram above, drawn from the code (SVG, PNG, interactive HTML); timed; a `ShapeError`'s failing call in red | [Diagrams](docs/cost-and-diagrams.md#diagrams) |

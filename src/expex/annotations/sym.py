@@ -269,7 +269,16 @@ def import_hint(names: set[str]) -> str:
     from . import types as t
 
     ours = sorted(n for n in names if n in t.__all__)
-    return f": from expex import {', '.join(ours)}" if ours and len(ours) == len(names) else ""
+    if not ours or len(ours) != len(names):
+        return ""
+    top = [n for n in ours if n not in _IN_TYPES]
+    rest = [n for n in ours if n in _IN_TYPES]
+    parts = ([f"from expex import {', '.join(top)}"] if top else []) + ([f"from expex.types import {', '.join(rest)}"] if rest else [])
+    return ": " + "; ".join(parts)
+
+
+#: The dtype categories found in ``expex.types`` rather than at the top level.
+_IN_TYPES = frozenset({"Arr", "Num", "Inexact", "Complex", "UInt"})
 
 
 def unknown_names(text: str, glb: dict[str, Any], scope: dict[str, Any], params: Any = ()) -> tuple[Any, set[str]]:

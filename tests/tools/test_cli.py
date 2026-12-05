@@ -269,9 +269,6 @@ def test_shapes_json(tmp_path):
                 "    returned     f32[T - 1, D]\n"
                 "\n"
                 "    axis 0 of `return` should be T, but is T - 1.\n"
-                "\n"
-                "    shift[T, D](x: f32[T, D]) -> f32[T, D]\n"
-                f"    defined at {file}:14\n"
                 "confirmed at sizes D=2, T=3.",
                 "code": "EX102",
                 "href": "https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex102",
@@ -371,3 +368,137 @@ def test_cli_proves_a_module_by_name(tmp_path):
     assert "skip  shapes_cli.needs_example" in r.stdout
     assert "opted_out" not in r.stdout
     assert "3 functions: 1 proved, 1 unchecked, 1 failed" in r.stdout
+
+
+# `python -m expex diagram FILE:QUALNAME --json` and `python -m expex serve`, for editors.
+
+DIAGRAM = """\
+    import jax
+    import expex
+    from expex import f32
+
+
+    @expex.struct
+    class MLP[D, F]:
+        w1: f32[D, F]
+        w2: f32[F, D]
+
+        def __call__(self, x: f32[D]) -> f32[D]:
+            h = jax.nn.gelu(x @ self.w1)
+            return h @ self.w2
+
+
+    @expex.struct
+    class Probe[D, F]:
+        mlp: MLP[D, F]
+        w: f32[D]
+
+        def __call__[B](self, x: f32[B, D]) -> f32[B]:
+            y = self.mlp(x)
+            return y @ self.w
+
+
+    def plain(x):
+        return x
+"""
+
+
+def diagram(cwd: pathlib.Path, target: str) -> tuple[int, dict]:
+    r = expex("diagram", target, "--json", cwd=cwd)
+    return r.returncode, json.loads(r.stdout)
+
+
+def test_diagram_json(tmp_path):
+    write(tmp_path / "dmodel.py", DIAGRAM)
+    file = str((tmp_path / "dmodel.py").resolve())
+    code, d = diagram(tmp_path, "dmodel.py:Probe")  # a struct: its __call__
+    assert code == 0
+    assert set(d) == {"file", "qualname", "name", "line", "status", "svg", "html", "sources", "error", "reason"}
+    assert (d["file"], d["qualname"], d["name"], d["line"]) == (file, "Probe.__call__", "Probe.__call__", 21)
+    assert (d["status"], d["error"], d["reason"]) == ("proved", None, None)
+    assert d["svg"].startswith("<svg") and 'class="expex-diagram"' in d["svg"]
+    assert d["html"].startswith("<!doctype html>") and "Probe.__call__" in d["html"]
+    # the source map: every node drawn has a line; a call is its def, an operation the line that made it
+    ids = set(re.findall(r'<g class="nd[^"]*" data-id="(\w+)"', d["svg"]))
+    assert ids and ids <= set(d["sources"])
+    lines = {i: d["sources"][i]["line"] for i in ids}
+    assert all(d["sources"][i]["file"] == file for i in ids)
+    calls = re.findall(r'data-id="(b\d+)"', d["svg"])
+    assert [lines[c] for c in calls] == [11]  # MLP.__call__
+    assert 23 in lines.values()  # `y @ self.w`: the matmul
+    assert lines["n0"] == 21  # the input x: the def
+
+    # FILE:LINE is the function the line is in; the same diagram
+    assert diagram(tmp_path, "dmodel.py:23")[1]["qualname"] == "Probe.__call__"
+    assert diagram(tmp_path, "dmodel.py:6")[1]["qualname"] == "MLP.__call__"  # the decorator of a struct
+    r = expex("diagram", "dmodel.py:MLP.__call__", "-o", "mlp.svg", cwd=tmp_path)
+    assert r.returncode == 0 and (tmp_path / "mlp.svg").read_text().startswith("<svg")
+
+
+def test_diagram_error_and_reasons(tmp_path):
+    write(tmp_path / "dbad.py", DIAGRAM.replace("y = self.mlp(x)", "y = self.mlp(x[:, 1:])"))
+    file = str((tmp_path / "dbad.py").resolve())
+    code, d = diagram(tmp_path, "dbad.py:Probe.__call__")
+    assert code == 1
+    assert d["status"] == "failed" and d["svg"] is not None  # drawn up to the failing call
+    e = d["error"]
+    assert e["code"] == "EX101" and e["href"].endswith("errors.md#ex101")
+    assert "MLP.__call__(): argument `x` does not match its annotation" in e["message"]
+    assert "see https://" not in e["message"]  # the link is in href
+    # the failing call, in red, and the path into it; where in Probe.__call__ it failed
+    assert e["node"] in d["sources"] and e["node"] in d["svg"]
+    assert re.search(rf'data-id="{e["node"]}"[^>]*>\s*<rect class="f-errf k-err"', d["svg"])
+    assert e["path"] and all(p in d["sources"] for p in e["path"])
+    assert e["line"] == 22 and d["sources"][e["node"]] == {"file": file, "line": 11}
+    assert '"error": {' in d["html"]  # the page shows the error too
+
+    # an error that is not a ShapeError, in the function itself: its node is the function's own
+    write(tmp_path / "dpool.py", "import jax\nimport expex\nfrom expex import f32\n\n\n@expex.fn\n"
+          "def pool[T, D](x: f32[T, D]) -> f32[D]:\n    w = jax.nn.softmax(x.sum(-1))\n    return w @ x[1:]\n")
+    code, d = diagram(tmp_path, "dpool.py:pool")
+    assert code == 1 and d["error"]["code"] == "EX704" and d["svg"] is not None
+    assert "✗ TypeError" in d["svg"] and d["error"]["line"] == 9 and d["sources"][d["error"]["node"]]["line"] == 9
+    assert d["error"]["path"]  # the input feeds it
+
+    # no diagram: the reason
+    for target, reason in [("dmodel.py:plain", "not a typed function"), ("dmodel.py:2", "not in a function"),
+                           ("dmodel.py:Nope", "`Nope` is not defined"), ("missing.py:f", "cannot read")]:
+        write(tmp_path / "dmodel.py", DIAGRAM)
+        code, d = diagram(tmp_path, target)
+        assert code == 1 and d["svg"] is None and reason in d["reason"], (target, d["reason"])
+    write(tmp_path / "dsyntax.py", "def f(:\n")
+    code, d = diagram(tmp_path, "dsyntax.py:f")
+    assert d["svg"] is None and d["error"]["kind"] == "SyntaxError" and d["error"]["line"] == 1
+
+
+def test_serve(tmp_path):
+    """One process answers shapes and diagram requests in JSON lines, and re-imports a changed file."""
+    write(tmp_path / "smodel.py", DIAGRAM + "\n    print('the module prints')\n")
+    file = str((tmp_path / "smodel.py").resolve())
+    p = subprocess.Popen([sys.executable, "-m", "expex", "serve"], cwd=tmp_path, env=env(), text=True,
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)  # fmt: skip
+    assert p.stdin is not None and p.stdout is not None
+
+    def ask(**req: object) -> dict:
+        p.stdin.write(json.dumps(req) + "\n")
+        p.stdin.flush()
+        return json.loads(p.stdout.readline())
+
+    try:
+        assert json.loads(p.stdout.readline())["ready"] is True
+        a = ask(id=1, command="diagram", target=f"{file}:Probe")
+        assert a["id"] == 1 and a["result"]["status"] == "proved" and a["seconds"] >= 0, a["result"]["reason"]
+        a = ask(id=2, command="shapes", file=file)
+        assert a["id"] == 2 and a["result"]["diagnostics"] == [] and a["result"]["hints"]
+        assert a["reloaded"] == 0
+        # a save that breaks it: the module is imported again
+        edit(tmp_path / "smodel.py", "y = self.mlp(x)", "y = self.mlp(x[:, 1:])")
+        a = ask(id=3, command="diagram", target=f"{file}:22")
+        assert a["reloaded"] >= 1 and a["result"]["error"]["code"] == "EX101"
+        a = ask(id=4, command="shapes", file=file)
+        assert a["reloaded"] == 0 and a["result"]["diagnostics"][0]["code"] == "EX101"
+        assert ask(id=5, command="nope")["error"] == "ValueError: unknown command 'nope'"
+    finally:
+        p.stdin.close()
+        assert p.wait(timeout=60) == 0
+    assert "the module prints" in p.stderr.read()  # not on the protocol's stdout

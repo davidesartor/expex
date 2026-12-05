@@ -59,7 +59,7 @@ def namespace(drop: str | None = None) -> dict[str, Any]:
     ns: dict[str, Any] = {"jnp": jnp, "expex": expex}
     for name in ("f32", "i32", "f16", "Float", "Int", "Num", "Bool"):
         if name != drop:
-            ns[name] = getattr(expex, name)
+            ns[name] = getattr(expex.types if name == "Num" else expex, name)
     return ns
 
 

@@ -63,8 +63,10 @@ attention[B, T, D](q: f32[B, T, D], k: f32[B, T, D]) -> f32[B, T, T]   [symbolic
 | `expex.debug.find_nan(f, *args)` | the first operation that made a NaN or inf, with its inputs |
 | `expex.debug.shapes(f[, *args])` | every line with its shapes, symbolic or concrete |
 | `expex.debug.profile(f, *args)` | FLOPs, bytes and operations per line, with the measured time and memory; flags unrolled loops and big constants ([profiles](cost-and-diagrams.md#profiles-line-by-line)) |
-| `f.info()` | everything expex knows about a function |
-| `expex.show(tree)` | a pytree as shapes: `Params(w=f32[3, 3], b=f32[3])` |
+| `print(expex.explain(f))` | what expex did with a function: the signature with its sizes, the options in effect (`jit`, `vectorize`, `random`, `remat`, `donate`, `compute`), how each statement was staged (`.flow`), and the prover's result (`.check`) |
+
+A struct shows itself as a tree of its fields with their shapes (printed in a
+notebook, or as `repr` there); for any other pytree, `jax.tree.map(jnp.shape, tree)`.
 
 
 ### Activations and gradients, call by call

@@ -32,7 +32,7 @@ INTERNAL = {
     ("annotations/sym.py", "AttributeError"): "a namespace's __getattr__",
     ("annotations/sym.py", "KeyError"): "a namespace lookup, caught",
     ("tools/inspect.py", "ValueError"): "a tab that cannot be drawn: caught, the tab shows it",
-    ("staging/loops.py", "IndexError"): "rows.__getitem__ ends iteration (Python's protocol)",
+    ("staging/loops.py", "IndexError"): "_Rows.__getitem__ ends iteration (Python's protocol)",
     ("staging/loops.py", "_CannotLower"): "caught: the loop is unrolled instead",
     ("staging/flow.py", "NameError"): "an undefined variable's __bool__: the converter deletes those first",
 }

@@ -129,6 +129,102 @@ python -m expex shapes model.py --json
 ]}
 ```
 
+## Diagram of one function
+
+`python -m expex diagram model.py:Block.__call__` draws one typed function or
+struct method of a file, as `expex.diagram(f)` draws it with no arguments, and
+proves it. A struct (`model.py:Block`) is its `__call__`, and a line number
+(`model.py:42`) is the function that line is in. When the function fails on those
+sizes, the diagram is the trace up to the call that raised, that call and the
+path into it in red, as `expex.diagram.explain` draws it. `-o out.svg` or
+`-o out.html` saves it.
+
+With `--json` it is data for an editor: the SVG (`svg`), the interactive page
+(`html`, the page `d.save("x.html")` writes), where each node is in the source
+(`sources`, from the ids in the SVG: `b3` a call, its `def`; `n7` an operation,
+the line that made it), the prover's verdict (`status`), and the error, if any,
+with its code and link, the failing node and the nodes on the path into it, and
+the line of the function where it failed. When there is nothing to draw (a plain
+function, a line outside any function, a file that does not import), `svg` is
+`null` and `reason` says why. It exits with 1 on an error.
+
+```
+python -m expex diagram model.py:Probe --json
+```
+
+```
+{"file": "/path/to/model.py", "qualname": "Probe.__call__", "name": "Probe.__call__", "line": 21,
+ "status": "failed", "svg": "<svg ...>", "html": "<!doctype html>...",
+ "sources": {"b0": {"file": "/path/to/model.py", "line": 11}, "n0": {"file": "/path/to/model.py", "line": 21}, ...},
+ "error": {"code": "EX101", "href": "https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex101",
+           "message": "MLP.__call__(): argument `x` does not match its annotation. ...", "kind": "failed",
+           "node": "b0", "path": ["n0"], "line": 22},
+ "reason": null}
+```
+
+### One process for an editor
+
+`python -m expex serve` answers `shapes` and `diagram` requests, one JSON object
+per line on stdin, one answer per line on stdout, in order. JAX is imported once.
+Before each request, if a file of the user's modules changed (anything not in the
+Python installation or expex), those modules are imported again, as in watch
+mode: a diagram of `examples/transformer.py`'s `Transformer` after a save takes
+about 0.3 s, where `python -m expex diagram` takes 1.7 to 2 s.
+
+```
+{"id": 1, "command": "diagram", "target": "/path/to/model.py:Block"}
+{"id": 2, "command": "shapes", "file": "/path/to/model.py"}
+```
+
+```
+{"ready": true, "version": 1, "commands": ["shapes", "diagram"]}
+{"id": 1, "result": {...the diagram's JSON...}, "seconds": 0.31, "reloaded": 1}
+{"id": 2, "result": {"hints": [...], "diagnostics": [...]}, "seconds": 0.98, "reloaded": 0}
+```
+
+## Graph editor (experimental)
+
+`python -m expex edit model.py:Block` opens a local page (a small server on
+localhost; `--no-browser` prints its address) that shows the diagram of `Block`'s
+`__call__` (or of an `@fn` function) as an editor. The code stays the only source
+of truth: the graph is read from the file each time it is drawn, and every edit is
+an edit of the file.
+
+```
+python -m expex edit examples/transformer.py:Block
+python -m expex edit model.py:Block D=64 F=256 --no-browser   # sizes for the live checks
+```
+
+- **The palette** lists every `@expex.struct` with a `__call__` and every
+  `@expex.fn` that the file defines or imports, with its signature
+  (`LayerNorm[D]: f32[D] -> f32[D]`).
+- **Edits**: drag a module onto an arrow to insert it (a new field,
+  `norm3: LayerNorm[D]`, and its call); drag it onto a block to swap the block's
+  module; drag from a block's output port to another input to rewire; click a
+  block to delete it (its input goes to its users), wrap it in a residual
+  (`x + f(x)`) or rename its field. Only straight-line code is edited:
+  assignments, calls, `return`. Loops and branches are drawn as panels, read-only.
+- **Live checks** while dragging: arrows and ports turn green where the shape fits,
+  amber where the call would map over extra axes (`maps over T`), and red with the
+  reason (`the return is declared f32[D]: D is 32, but this is F = 64`). They use
+  expex's own annotation matching, with the sizes the file builds its models with
+  (`Transformer(key, D=32, F=64)`), those on the command line, or distinct defaults.
+- **Before anything is written**, the edited file is imported as a temporary
+  module and checked: `expex.prove` on the target and on every other function in
+  the file (an edit that makes one of them fail is refused), and the target's
+  constructor from a key. The page shows the diff, the checks, and the parameters
+  and FLOPs before and after. **Apply** writes the file, but not if it changed on
+  disk since it was read. The page then reads the file again and redraws.
+- The edits are text replacements at the syntax tree's positions (with
+  `expex.annotate`'s helpers), so the rest of the file keeps its formatting and
+  comments: inserting a LayerNorm before the MLP of `examples/transformer.py`
+  changes two lines.
+
+Limits: it edits one class or function at a time, at depth 1, and only
+straight-line bodies. Package-relative imports in the edited file are not
+supported (the file is imported on its own). Operations inside a call
+(`(x - mean) / std`) are not drawn as nodes the way `expex.diagram` draws them.
+
 ## Migrating from jaxtyping
 
 `python -m expex migrate jaxtyping model.py` rewrites jaxtyping annotations
@@ -139,11 +235,15 @@ so the rewrite is optional: see [Coming from jaxtyping](porting.md#coming-from-j
 
 ## VS Code
 
-[`editors/vscode/`](../editors/vscode/) is a small extension that runs this
-command on every save of a Python file, with the interpreter the Python extension
-has selected, and shows the shapes as inlay hints at the end of the lines and the
-failures as diagnostics. It is not published: its README says how to build and
-install it from source.
+[`editors/vscode/`](../editors/vscode/) is a small extension that checks every
+saved Python file with `shapes`, with the interpreter the Python extension has
+selected, and shows the shapes as inlay hints at the end of the lines and the
+failures as diagnostics. **expex: Show diagram** opens a panel beside the editor
+with the diagram of the function under the cursor. It follows the cursor into
+other functions and is drawn again on save. It shows a failure in red with its
+error, follows VS Code's light, dark or high-contrast theme, and a click on a node
+opens its line. Both go through one `python -m expex serve`. The extension is not
+published: its README says how to build and install it from source.
 
 ---
 

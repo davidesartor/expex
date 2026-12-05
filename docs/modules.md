@@ -189,11 +189,52 @@ print(page)
   diagram's page is embedded gzipped. A tool that fails leaves its error
   in its tab (`page.errors`), with the diagram of a `ShapeError`.
 
-In a notebook, structs, `ShapeError`s, `expex.prove` reports and `expex.cost`
-estimates also display themselves: a struct as a tree of its fields with their
-shapes and parameter counts (`Stack[D=16]  6,528 parameters`; arrays are not
-printed), an error with its diagram (traced when shown, not when raised), a
-proof as a table whose failures open. Nothing is computed until then.
+### Printing and displaying
+
+`print(model)` shows the class with the sizes it binds, then one line per
+field with its shape, named by the annotation, and the parameters and bytes of
+each subtree. Identical layers are one line; small arrays and static fields
+show their values, big arrays never do:
+
+```python
+print(model)
+expex.display({"model": model.at.blocks[3].b.set(jnp.full(16, jnp.nan)), "step": 3})
+```
+
+```
+Stack[D=16]                 6,528  26.1 kB
+  blocks: 24 × Block[D=16]  6,528  26.1 kB
+    w: f32[D=16, D=16]        256  1.02 kB
+    b: f32[D=16]               16     64 B
+    act: <function gelu>
+dict[2]                       6,528  26.1 kB
+  'model': Stack[D=16]        6,528  26.1 kB
+    blocks: 24 × Block[D=16]  6,528  26.1 kB
+      w: f32[D=16, D=16]        256  1.02 kB  mean 0.00078  std 0.101  [-0.407, 0.404]
+      b: f32[D=16]               16     64 B  mean 0  std 0  [0, 0]  !! 16 NaN
+      act: <function gelu>
+  'step': 3
+```
+
+- `expex.display(x)` takes any pytree: a model, an optimizer state, a dict
+  or tuple of them. It adds each array's mean, standard deviation, range,
+  NaN and inf counts and a histogram (those of a layers row are over all the
+  layers), computed once per display and copied from the device in one go;
+  traced values show their shapes only. In a notebook it is a collapsible
+  table, light or dark with the page, in which a list of layers opens into
+  the layers and an array into its first values; elsewhere it prints.
+  `expex.display(x, text=True)` returns the text instead.
+- An array that does not match its annotation, with the sizes the rest of
+  the model fixes, is flagged with the reason (in red in a notebook), as
+  `.at` and `expex.load` would report it.
+- A struct shows itself the same way in a notebook. With treescope (or
+  `nnx.display`) installed, it is a struct named with its sizes there too.
+  `==` and `hash` are the dataclass's: printing changes neither.
+
+In a notebook, `ShapeError`s, `expex.prove` reports and `expex.cost`
+estimates also display themselves: an error with its diagram (traced when
+shown, not when raised), a proof as a table whose failures open. Nothing is
+computed until then.
 
 ## Sizes from a config
 
@@ -237,7 +278,7 @@ Stack.__call__   (sizes: D=16, L=4, B=8)
 - Entries that are none of those (a learning rate, a number of steps) are
   ignored, so one config can hold the whole run. One named almost like a size
   or a field (`haeds`, `Blocks`, `d` for `D`) is ignored with an
-  `expex.ConfigWarning` that names it: `Stack(key, {"d": 16, "blocks": 4})`
+  `expex.types.ConfigWarning` that names it: `Stack(key, {"d": 16, "blocks": 4})`
   warns *the config's `d` is not a size or field, so it is ignored; did you
   mean `D`?* before failing for want of `D`. `Stack(key, **cfg)` stays strict:
   there, an unknown keyword is an error.

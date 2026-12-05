@@ -1,8 +1,8 @@
 {
   "name": "expex-shapes",
   "displayName": "expex shapes",
-  "description": "Shapes of every line and shape errors from expex, as inlay hints and diagnostics.",
-  "version": "0.1.0",
+  "description": "Shapes of every line, shape errors and a live diagram of the function under the cursor, from expex.",
+  "version": "0.2.0",
   "publisher": "expex",
   "private": true,
   "license": "MIT",
@@ -28,13 +28,26 @@
         "title": "expex: Show shapes of this file"
       },
       {
+        "command": "expex.showDiagram",
+        "title": "expex: Show diagram"
+      },
+      {
         "command": "expex.toggleHints",
         "title": "expex: Toggle shape hints"
+      },
+      {
+        "command": "expex.restart",
+        "title": "expex: Restart the expex process"
       }
     ],
     "configuration": {
       "title": "expex",
       "properties": {
+        "expex.diagram.debounce": {
+          "type": "number",
+          "default": 300,
+          "description": "Milliseconds the cursor rests in another function before the diagram panel draws it."
+        },
         "expex.hints.enabled": {
           "type": "boolean",
           "default": true,
@@ -50,12 +63,26 @@
           "default": true,
           "description": "Check a Python file when it is saved."
         },
+        "expex.server": {
+          "type": "boolean",
+          "default": true,
+          "description": "Keep one `python -m expex serve` process per interpreter, which re-imports only the changed modules (about 0.5 s per save instead of 2 s). Off: one process per request."
+        },
         "expex.timeout": {
           "type": "number",
           "default": 120,
-          "description": "Seconds before a check is stopped."
+          "description": "Seconds before a check or a diagram is stopped (the expex process is then restarted)."
         }
       }
+    },
+    "menus": {
+      "editor/title": [
+        {
+          "command": "expex.showDiagram",
+          "when": "editorLangId == python",
+          "group": "navigation@90"
+        }
+      ]
     }
   },
   "scripts": {

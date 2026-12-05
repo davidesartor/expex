@@ -32,7 +32,15 @@ attend(): argument `k` does not match its annotation.
     received     f32[5, 3, 4]
 
     B is 2 (from `q: f32[2, 3, 4]`), but axis 0 of `k` is 5.
+  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex101
+```
 
+The message says what is wrong, where the size came from and where the guide
+explains it; Python's traceback shows the line of the call.
+`expex.config.verbose = True` (or `EXPEX_VERBOSE=1`) adds the function's full
+signature and where it is defined:
+
+```
     attend[B, T, D](q: f32[B, T, D], k: f32[B, T, D]) -> f32[B, T, T]
     defined at model.py:7
 ```
@@ -241,7 +249,7 @@ def rnn[T, D](xs: f32[T, D], w: f32[D, D]) -> f32[T, D]:
     return jnp.asarray(hs)
 
 jax.jit(rnn)(jnp.ones((100, 3)), jnp.eye(3))
-print(rnn.flow)        # {<line>: 'for -> lax.scan (carries h)'}
+print(expex.explain(rnn).flow)   # {<line>: 'for -> lax.scan (carries h)'}
 ```
 
 In plain JAX, the same loop is a `lax.scan` with its step function written out,
@@ -262,13 +270,18 @@ On Python values every statement runs exactly as written. On traced values:
   `continue` and `return` inside.
 - A `for` over an array or a `range` becomes `vmap` when the iterations are
   independent, `lax.scan` otherwise. A 1000-step loop compiles in 0.06 s
-  instead of 8 s unrolled.
+  instead of 8 s unrolled. So does a loop over a batched struct, such as
+  `traj: Batch[Transition, T]` (`for t in traj:` gives one `Transition` per
+  step), alone or in `zip`, `enumerate` and `reversed`. To run independent
+  iterations a few at a time instead of all at once, use
+  `jax.lax.map(body, xs, batch_size=k)`.
 - `x[i] = v` and `x[i] += v` become `x.at[i].set(v)` / `.add(v)`.
 - `assert`, `raise` and `print` fire when the compiled code reaches them.
 - Gradients through a traced `if` are NaN-free where a branch is not taken,
   so the `jnp.where`-with-sanitised-inputs trick becomes a plain `if`.
 
-`f.flow` says how each statement ran; `@expex.fn(convert=False)` opts out.
+`print(expex.explain(f))` says how each statement ran (and `expex.explain(f).flow`
+gives it as a dict); `@expex.fn(convert=False)` opts out.
 
 ## Vectorising
 
@@ -340,8 +353,10 @@ ShapeError: normalize(): argument `scale` does not match its annotation, even wi
   one annotated with a variadic (`f32[*B, D]`) is passed whole. Extra axes
   that do not broadcast against each other are an error that lists them.
 - `self` is never mapped over: a struct holding a stack of weights, called
-  directly, is an error. `model.vectorize(x)` and `f.vectorize(...)` say it
-  explicitly, and map over `self` too.
+  directly, is an error. `model.vectorize(x)` and `f.vectorize(...)` map
+  explicitly, over `self` too (`state.step.vectorize(action)` steps a batch of
+  game states). That, and functions whose automatic mapping is off (below),
+  are the only cases that need `.vectorize`.
 - Each element of a random function gets its own key, and so does each
   element when a single `key: Key` argument is passed.
 - It works the same under `jax.jit`, `jax.grad` and `jax.vmap`, and the
@@ -350,8 +365,7 @@ ShapeError: normalize(): argument `scale` does not match its annotation, even wi
 - `@expex.fn(vectorize=False)` turns it off for one function (extra axes are
   then a `ShapeError`, whose hint names `f.vectorize`), and
   `expex.config(vectorize=False)` (or `EXPEX_VECTORIZE=0`) for all of them.
-  `@expex.fn(vectorize=True)`, or `@expex.vectorize`, keeps it on for one
-  function regardless.
+  `@expex.fn(vectorize=True)` keeps it on for one function regardless.
 - Functions annotated jaxtyping's way (`Float[Array, "b d"]`) are not mapped
   by themselves: they behave as `vectorize=False` unless the function says
   `vectorize=True` or `expex.config.vectorize` is set explicitly (by
@@ -408,7 +422,7 @@ def example[*Batch, H, W, Rows = 6, Cols = 7](   # Rows, Cols: sizes fixed at 6 
 
 | Kind | Annotations |
 |---|---|
-| Arrays | `f16 f32 f64 i8 … i64 u8 … u64 c64 c128`, any of a kind: `Float Int UInt Bool Complex Num Arr` |
+| Arrays | `f16 f32 f64 i8 … i64 u8 … u64 c64 c128`, any of a kind: `Float Int Bool`, and from `expex.types`: `UInt Complex Inexact Num Arr` (any dtype) |
 | Sizes | type parameters (`def f[B, T]`), `Literal[3]`, `class RGB(Dim, size=3)`, a type parameter fixed at a size (`def f[R = 3]`, `R = Literal[3]` or `R: Literal[3]`, then plain `R`), `*Rest` (any number of axes, the same everywhere), `...` (any number, unchecked), `Any` (one, unchecked) |
 | Derived sizes | `f32[T + 1]`, `f32[heads, D // heads]`, `f32[self.heads]`; constraints: a leading `assert T >= 2` |
 | Containers | `tuple[...]`, `list[X]`, `dict[str, X]`, `X \| None`, NamedTuples and dataclasses, generic ones too |

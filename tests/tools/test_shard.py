@@ -21,7 +21,7 @@ from jax.sharding import PartitionSpec as P
 
 import expex
 from expex import f32
-from expex.sharding import device_put, shard, shardings
+from expex.sharding import shard, shardings
 
 EIGHT = jax.device_count() >= 8
 needs8 = pytest.mark.skipif(not EIGHT, reason="run in a subprocess by test_on_eight_devices")
@@ -77,7 +77,8 @@ def mesh():
 
 @needs8
 def test_struct_with_list_of_layers(mesh):
-    model = device_put(make(), mesh, B="data", F="model")
+    model = make()
+    model = jax.device_put(model, shardings(model, mesh, B="data", F="model"))
     assert model.up.w.sharding.spec == P(None, "model")
     assert model.up.b.sharding.spec == P("model")
     assert [b.w.sharding.spec for b in model.blocks] == [P("model")] * 3  # f32[F, F]: once

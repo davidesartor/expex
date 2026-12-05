@@ -88,10 +88,12 @@ def test_inconsistent_extra_axes_are_named():
         "add(): the arguments have extra leading axes that do not broadcast against each other, "
         "so they cannot be mapped over.\n\n"
         "    x: f32[5, 3]  = batch [5] + f32[D]\n"
-        "    y: f32[4, 3]  = batch [4] + f32[D]\n\n"
-        "    add[D](x: f32[D], y: f32[D]) -> f32[D]\n"
+        "    y: f32[4, 3]  = batch [4] + f32[D]\n"
         "  see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex105"
     )
+    with expex.config(verbose=True), pytest.raises(ShapeError) as e:  # the full signature on request
+        add(jnp.ones((5, 3)), jnp.ones((4, 3)))
+    assert "\n\n    add[D](x: f32[D], y: f32[D]) -> f32[D]\n    defined at " in str(e.value)
 
 
 def test_core_mismatch_is_still_an_error():
@@ -151,7 +153,7 @@ def test_opt_out_per_function_and_globally():
     with pytest.raises(ShapeError, match=r"(?s)expected 1 axis, got 2.*Hint: `x` has 1 extra leading axis. To map over it, call .*strict.vectorize"):
         strict(jnp.ones((2, 3)))
     assert strict.vectorize(jnp.ones((2, 3))).shape == (2, 3)
-    assert "vectorize=False" in strict.info()
+    assert "vectorize=False" in str(expex.explain(strict))
 
     with expex.config(vectorize=False):
         with pytest.raises(ShapeError, match="expected 1 axis, got 2"):

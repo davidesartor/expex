@@ -28,7 +28,7 @@ def test_proved():
     r = prove(attend)
     assert r.status == "proved" and r.ok
     assert "proved for all sizes" in str(r)
-    assert attend.check().status == "proved"
+    assert expex.explain(attend).check.status == "proved"
 
 
 def test_off_by_one_is_reported_symbolically():
@@ -123,7 +123,7 @@ def test_static_needs_default_or_examples():
     assert status(b) == "proved"
     assert prove(c).cases == 2 and status(c) == "proved"
     assert status(a, n=["b"]) == "proved"
-    assert a.check(n="a").status == "proved"
+    assert expex.prove(a, examples={"n": ["a"]}).status == "proved"
 
 
 def test_plain_python_parameters_are_static_and_get_automatic_examples():

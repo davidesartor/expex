@@ -221,8 +221,9 @@ text. Either way it is the same annotation, and expex never imports jaxtyping.
 | `"#b"`, `"#4"` | `b` (or 4), or 1: a size-1 axis also matches, and does not bind `b` |
 | `"*#batch"` | axes that need only broadcast together; `*batch` is their broadcast |
 | `"?b"`, `"#t+1"` | not read: [EX411](errors.md#ex411) |
-| `Float`, `Complex`, `Inexact`, `Num`, `UInt`, `Bool` | expex's dtypes of the same names |
-| `Shaped` | `Arr`: any dtype |
+| `Float`, `Bool` | expex's dtypes of the same names |
+| `Complex`, `Inexact`, `Num`, `UInt` | the dtype categories of the same names in `expex.types` |
+| `Shaped` | `expex.types.Arr`: any dtype |
 | `Int`, `Integer`, `Real` | signed integers (expex's own `Int` is any integer); any integer; float or integer |
 | `Float32`, `Int8`, `UInt8`, `Complex64`, ... | `f32`, `i8`, `u8`, `c64`, ... |
 | `BFloat16`, `Float8e4m3fn`, `Int4`, ... | that dtype exactly (`bf16`, ...) |
@@ -260,7 +261,7 @@ argument annotated with it.
 `@expex.fn` over `@jaxtyped(typechecker=beartype)` runs both checks, and
 maps over extra leading axes before jaxtyping sees one element. The other
 order works too, but jaxtyping then refuses the extra axes. Either way the
-body is not converted (`f.info()` says it wraps another function), so Python
+body is not converted (`expex.explain(f)` says it wraps another function), so Python
 `if` / `for` on traced values stay as JAX has them; jaxtyping code uses
 `lax` for those anyway.
 
