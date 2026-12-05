@@ -102,7 +102,7 @@ class Stack[D]:
 model = Stack(key, D=64, blocks=12)
 ys = model(jnp.ones((8, 64)))  # extra leading axes are mapped over
 print(ys.shape)
-model
+expex.display(model)  # each field's shape and values: also any pytree, such as an optimizer state
 
 # %% [markdown]
 # ## What else the annotations give you

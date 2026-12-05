@@ -709,7 +709,7 @@ def _make(spec: Spec, f: Any, key: Any, env: Env, count: Any, path: str, deeper:
                 f"{who} needs {f.name}: the length of the list `{_star(path)}` of "
                 f"{spec.elem}. Pass it by name, e.g. {_eg(who, f'{f.name}=4')}."
             ))
-        elems = [spec.elem] * count
+        elems: list[Any] = [spec.elem] * count
     elif isinstance(spec, TupleSpec) and spec.elems and all(isinstance(s, StructSpec) for s in spec.elems):
         elems = list(spec.elems)
     else:
@@ -743,7 +743,7 @@ def _shape(dims: tuple[Any, ...], env: Env, path: str, spec: Any, who: str) -> t
 def _structs(spec: Any) -> list[StructSpec]:
     """The struct specs in ``spec``: itself, and those in its fields, lists, tuples and unions (each class once)."""
     out: list[StructSpec] = []
-    todo = [spec]
+    todo: list[Any] = [spec]
     while todo:
         s = todo.pop()
         if isinstance(s, StructSpec):
@@ -971,13 +971,15 @@ def sizes_of(model: Any) -> dict[str, int]:
             return
         specs = getattr(parse_owner(type(obj)), "fields", {})
         for f in dataclasses.fields(obj):
-            v, s = getattr(obj, f.name, None), specs.get(f.name)
+            v: Any = getattr(obj, f.name, None)
+            s = specs.get(f.name)
             if isinstance(v, int) and not isinstance(v, bool) and (s is None or not s.leafy):
                 out.setdefault(f.name, v)
             elif isinstance(s, SeqSpec) and isinstance(s.elem, StructSpec) and hasattr(v, "__len__"):
-                out.setdefault(f.name, len(v))  # a list, or Stacked rows
-                if len(v):
-                    counts(v[0])
+                seq: Any = v  # a list, or Stacked rows
+                out.setdefault(f.name, len(seq))
+                if len(seq):
+                    counts(seq[0])
             else:
                 counts(v)
 
@@ -1030,7 +1032,12 @@ class At(Generic[M]):
         if not self._steps:
             return self._root
         got: list[Any] = []
-        _update(self, "get", lambda old: got.append(old) or old, lambda a, i: got.append(a[i]) or a, check=False)
+
+        def keep(part: Any) -> Any:
+            got.append(part)
+            return part
+
+        _update(self, "get", keep, lambda a, i: keep(a[i]) is None or a, check=False)
         return got[0]
 
     def set(self, value: Any) -> M:
@@ -1178,20 +1185,22 @@ def _put(
 
     p = f"{path}[{_fmt_index(key)}]"
     if isinstance(node, dict) or (isinstance(node, (list, tuple)) and fields is None):
+        i: Any
+        subs: dict[Any, Spec]
         if isinstance(node, dict):
             if key not in node:
                 raise coded("EX307", KeyError(f"{label}: `{path}` has no key {key!r}; its keys are {', '.join(map(repr, node))}."))
-            i, specs = key, {k: spec.value for k in node} if isinstance(spec, DictSpec) else {}
+            i, subs = key, {k: spec.value for k in node} if isinstance(spec, DictSpec) else {}
         else:
-            i, n = _list_index(node, key, path, label), len(node)
-            elems = [spec.elem] * n if isinstance(spec, SeqSpec) else spec.elems if isinstance(spec, TupleSpec) else ()
-            specs = dict(enumerate(elems)) if len(elems) == n else {}
+            i, size = _list_index(node, key, path, label), len(node)
+            elems = [spec.elem] * size if isinstance(spec, SeqSpec) else spec.elems if isinstance(spec, TupleSpec) else ()
+            subs = dict(enumerate(elems)) if len(elems) == size else {}
         for k, v in node.items() if isinstance(node, dict) else enumerate(node):  # the sizes the others fix
-            if k != i and k in specs and specs[k].leafy:
-                specs[k].match(v, f"{path}[{k!r}]", env)
-        out = dict(node) if isinstance(node, dict) else list(node)
-        out[i] = down(node[i], specs.get(i), f"{path}[{i!r}]")
-        return type(node)(out)
+            if k != i and k in subs and subs[k].leafy:
+                subs[k].match(v, f"{path}[{k!r}]", env)
+        copied: Any = dict(node) if isinstance(node, dict) else list(node)
+        copied[i] = down(node[i], subs.get(i), f"{path}[{i!r}]")
+        return type(node)(copied)
 
     if isinstance(node, Stacked) or fields is not None:  # a stacked list of modules: by row
         arrays = node.array if isinstance(node, Stacked) else node

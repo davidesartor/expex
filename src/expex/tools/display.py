@@ -186,9 +186,9 @@ def tree(x: Any, stats: bool = False) -> _Node:
                 sub = spec.value if isinstance(spec, DictSpec) else None
                 kids = [walk(repr(k), a, sub, env, f"{path}[{k!r}]") for k, a in v.items()]
             else:
-                specs = (list(spec.elems) if isinstance(spec, TupleSpec) and len(spec.elems) == len(v)
+                elems = (list(spec.elems) if isinstance(spec, TupleSpec) and len(spec.elems) == len(v)
                          else [spec.elem] * len(v) if isinstance(spec, SeqSpec) else [None] * len(v))  # fmt: skip
-                kids = [walk(f"[{i}]", a, s, env, f"{path}[{i}]") for i, (a, s) in enumerate(zip(v, specs))]
+                kids = [walk(f"[{i}]", a, s, env, f"{path}[{i}]") for i, (a, s) in enumerate(zip(v, elems))]
             n = _Node(name, "list", f"{type(v).__name__}[{len(v)}]", path, children=kids)
             if len(v) > 1 and not isinstance(v, dict) and _identical(v):
                 n.kind, n.type, n.items = "layers", f"{len(v)} × {kids[0].type}", kids
@@ -434,7 +434,9 @@ _STRUCT_CSS = """#ID .k-struct,#ID .k-layers{font-weight:600}#ID .k-static{color
 
 def treescope_repr(obj: Any, path: str | None, subtree_renderer: Any) -> Any:
     """``__treescope_repr__`` of a struct: as treescope shows a dataclass, named with its sizes (``Block[D=16]``)."""
-    from treescope import repr_lib
+    import importlib
+
+    repr_lib = importlib.import_module("treescope.repr_lib")  # imported by the caller already
 
     label = _struct_type(obj)
     named = type(label, (), {"__module__": type(obj).__module__, "__qualname__": label})
@@ -468,9 +470,7 @@ def display(x: Any, *, text: bool = False) -> str | None:
         return str(view)
     ipython = sys.modules.get("IPython")
     if ipython is not None and ipython.get_ipython() is not None:
-        from IPython.display import display as show
-
-        show(view)
+        sys.modules["IPython.display"].display(view)
     else:
         print(view)
     return None
