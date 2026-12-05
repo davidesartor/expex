@@ -39,6 +39,7 @@ export class Server {
   private nextId = 1;
   private queue: Job[] = [];
   private running?: { id: number; job: Job; timer: NodeJS.Timeout };
+  private starting = false; // pump() is waiting for the server to say it is ready
   private noServer = false; // the interpreter's expex cannot `serve`: one process per request
 
   constructor(readonly python: string, readonly cwd: string, private log: vscode.OutputChannel, useServer = true) {
@@ -158,11 +159,22 @@ export class Server {
   }
 
   private async pump(): Promise<void> {
-    if (this.running || !this.queue.length) {
+    if (this.running || this.starting || !this.queue.length) {
       return;
     }
-    const job = this.queue.shift()!;
-    if (this.noServer || !(await this.start())) {
+    // claimed before the first await, so that a second pump() waits for this job
+    this.starting = true;
+    let served: boolean;
+    try {
+      served = !this.noServer && (await this.start());
+    } finally {
+      this.starting = false;
+    }
+    const job = this.queue.shift();
+    if (!job) {
+      return;
+    }
+    if (!served || !this.child) {
       this.running = { id: 0, job, timer: setTimeout(() => undefined, 0) };
       this.once(job).then(job.resolve, job.reject).finally(() => {
         this.running = undefined;

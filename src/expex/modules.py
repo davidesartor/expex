@@ -182,13 +182,9 @@ def display(x: Any, *, text: Literal[False] = False) -> None: ...
 @overload
 def display(x: Any, *, text: Literal[True]) -> str: ...
 def display(x: Any, *, text: bool = False) -> str | None:
-    """Show any pytree (a model, an optimizer state, a dict of them) as a tree of its parts.
+    """Show any pytree (a model, an optimizer state, a dict of them) as a tree: sizes, shapes, statistics.
 
-    Each struct with its sizes (``Block[D=16]``), each array with its annotated
-    shape (``f32[D=16, F=64]``, in red with the reason when it does not match) and
-    its values' mean, standard deviation, range, NaN and inf counts and histogram;
-    parameters and bytes per subtree. In a notebook, a collapsible table; elsewhere,
-    printed as text. ``text=True`` returns the text instead of showing it.
+    In a notebook, a collapsible table; elsewhere, printed. ``text=True`` returns the text instead.
     """
     from .tools.display import display as show
 
@@ -1031,14 +1027,9 @@ class At(Generic[M]):
         """The part of the model at this path."""
         if not self._steps:
             return self._root
-        got: list[Any] = []
-
-        def keep(part: Any) -> Any:
-            got.append(part)
-            return part
-
-        _update(self, "get", keep, lambda a, i: keep(a[i]) is None or a, check=False)
-        return got[0]
+        got: dict[str, Any] = {}  # the part, kept on the way through an unchecked update
+        _update(self, "get", lambda old: got.setdefault("part", old), lambda a, i: (got.setdefault("part", a[i]), a)[1], check=False)
+        return got["part"]
 
     def set(self, value: Any) -> M:
         """A copy of the model with this part replaced by ``value`` (checked)."""

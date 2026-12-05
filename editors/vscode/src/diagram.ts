@@ -201,6 +201,7 @@ export class DiagramPanel {
     try {
       const a = await this.run(t.uri, target);
       if (!this.panel || this.target !== t) {
+        this.log.appendLine(`diagram ${t.qualname} (${why}): not shown, the cursor moved on to ${this.target?.qualname}`);
         return; // closed, or the cursor moved on
       }
       const r = a.result;
@@ -215,6 +216,7 @@ export class DiagramPanel {
       );
     } catch (e) {
       if (e instanceof Superseded) {
+        this.log.appendLine(`diagram ${t.qualname} (${why}): superseded by a newer request`);
         return;
       }
       this.log.appendLine(`diagram ${t.qualname} failed: ${e}`);

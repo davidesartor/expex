@@ -1,17 +1,11 @@
 """``python -m expex migrate jaxtyping FILE``: jaxtyping annotations rewritten in expex's style.
 
-``Float[Array, "b t d"]`` becomes ``Float[B, T, D]``, the sizes become the
-function's type parameters (``def f[B, T, D](...)``), and the function gets
-``@expex.fn``. The file is only read: a diff is printed, and ``--write``
-applies it. Nothing is imported, so jaxtyping need not be installed and the
-module's import-time code does not run.
-
-expex also reads jaxtyping annotations as they are (``annotations/jaxtyping.py``),
-so an annotation this cannot rewrite (a broadcastable ``#b``, a ``PyTree[...]``,
-an alias defined at module level) is left as it is and still checked; a
-function or class that has one is left whole, so that its sizes keep one name.
+``Float[Array, "b t d"]`` becomes ``Float[B, T, D]``, with the sizes as type parameters and
+``@expex.fn`` on the function. The file is read, not imported. What has no expex spelling
+stays jaxtyping's (expex reads it as is), and so does the rest of its function or class.
 """
 
+import argparse
 import ast
 import builtins
 import keyword
@@ -19,30 +13,21 @@ import pathlib
 import re
 import sys
 from dataclasses import dataclass, field
-from typing import Any, Iterator, Sequence
+from typing import Any, Iterator, NamedTuple, Sequence
 
 from ..annotations import jaxtyping as jt
-from ..annotations.dims import DBroad, DBroadConst, DConst, DEllipsis, DExpr, DName, DVar, DVarBroad, _ANY
-from .annotate import EXPEX_NAMES, apply_edits, defined, import_edits, offset, unified_diff, write_back
+from ..annotations.dims import DBroad, DBroadConst, DConst, DEllipsis, DExpr, DName, DVar, DVarBroad
+from .annotate import EXPEX_NAMES, TYPES_NAMES, Rewrite, apply_edits, camel, defined, import_edits, find_name, offset, own_nodes, span
 
 __all__ = ["migrate", "Migration", "main"]
 
-#: jaxtyping dtype -> expex. Those not here (BFloat16, Real, Float8..., Int4, ...) have no expex name.
-DTYPES = {
-    "Shaped": "Arr", "Bool": "Bool", "Float": "Float", "Complex": "Complex", "Inexact": "Inexact",
-    "Num": "Num", "UInt": "UInt", "Integer": "Int", "Int": "Int", "Key": "Key",
-    "Float16": "f16", "Float32": "f32", "Float64": "f64",
-    "Int8": "i8", "Int16": "i16", "Int32": "i32", "Int64": "i64",
-    "UInt8": "u8", "UInt16": "u16", "UInt32": "u32", "UInt64": "u64",
-    "Complex64": "c64", "Complex128": "c128",
-}  # fmt: skip
+#: jaxtyping dtype -> expex's name. Those not here (BFloat16, Real, Float8..., Int4, ...) have none.
+DTYPES = {k: "Key" if v == "key" else v.name for k, v in jt.DTYPES.items() if v == "key" or v.name in EXPEX_NAMES}
 #: jaxtyping names that are whole annotations.
 WHOLE = {"PRNGKeyArray": "Key", "Scalar": "Arr", "ScalarLike": "Arr"}
-_SCALARS = {"float", "int", "bool", "complex"}
-#: jaxtyping's decorators: redundant once the annotations are expex's (and beartype cannot read those).
-DECORATORS = {"jaxtyped"}
 #: Methods whose annotations are rewritten but that do not get ``@expex.fn``: they build ``self``.
 CONSTRUCTORS = {"__init__", "__post_init__", "__check_init__", "__new__"}
+Edit = tuple[int, int, str]
 
 
 class _Keep(Exception):
@@ -54,7 +39,7 @@ class _Keep(Exception):
 
 
 @dataclass
-class Migration:
+class Migration(Rewrite):
     """The rewrite of one file: ``str(m)`` / :meth:`diff` show it, :meth:`apply` writes it."""
 
     path: pathlib.Path
@@ -64,20 +49,11 @@ class Migration:
     changes: list[str] = field(default_factory=list)
     #: What was left as jaxtyping (expex still reads it), and why.
     kept: list[str] = field(default_factory=list)
+    tool = "migrate"
 
     @property
     def changed(self) -> bool:
         return self.new != self.text
-
-    def diff(self) -> str:
-        """The rewrite as a unified diff."""
-        return unified_diff(self.path, self.text, self.new)
-
-    def apply(self) -> pathlib.Path:
-        """Write the rewrite into the file (refused if the file changed since it was read)."""
-        write_back(self.path, self.text, self.new, "migrate")
-        self.text = self.new
-        return self.path
 
     def __str__(self) -> str:
         notes = [f"# kept as jaxtyping (expex reads it as is): {k}" for k in self.kept]
@@ -85,68 +61,50 @@ class Migration:
 
 
 def migrate(path: str | pathlib.Path, *, float_as: str | None = None) -> Migration:
-    """The rewrite of the jaxtyping annotations in the file ``path``. Nothing is written.
-
-    ``float_as="f32"`` writes ``Float`` as ``f32`` (and ``Int`` / ``Integer`` as
-    ``i32``): stricter than jaxtyping's, which accept any float (integer) dtype.
-    """
-    p = pathlib.Path(path)
-    text = p.read_text()
-    return _Rewriter(p, text, float_as).run()
+    """The rewrite of the jaxtyping annotations in the file ``path``; nothing is written. ``float_as="f32"`` writes
+    ``Float`` as ``f32`` and ``Int`` as ``i32``: stricter than jaxtyping's, which accept any float (integer) dtype."""
+    return _Rewriter(pathlib.Path(path), float_as).run()
 
 
 # ------------------------------------------------------------------ the rewrite
 
 
-def _camel(name: str) -> str:
-    """``b`` -> ``B``, ``batch`` -> ``Batch``, ``seq_len`` -> ``SeqLen``."""
-    parts = [x for x in name.split("_") if x]
-    return "".join(x[:1].upper() + x[1:] for x in parts) or name
+class _Ann(NamedTuple):
+    node: ast.expr  # a jaxtyping subscript, a name such as PRNGKeyArray, or a class of this file
+    text: str  # expex's dtype (``Float``), the whole replacement (``Key``, ``float``), or a class of this file
+    dims: tuple[Any, ...] = ()
+    kind: str = "array"  # "array", "whole" or "class"
+
+
+def _args(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.arg]:
+    a = node.args
+    return [*a.posonlyargs, *a.args, *a.kwonlyargs, *[x for x in (a.vararg, a.kwarg) if x]]
 
 
 def _names_in(node: ast.AST) -> set[str]:
-    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)} | {
-        n.arg for n in ast.walk(node) if isinstance(n, ast.arg)
-    }
-
-
-@dataclass
-class _Ann:
-    node: ast.expr  # a jaxtyping subscript, a name such as PRNGKeyArray, or a class of this file
-    dtype: str | None  # expex's, or None for an array type that is a Python scalar
-    dims: tuple[Any, ...]
-    whole: str | None = None  # a whole-annotation replacement (PRNGKeyArray -> Key)
-    ref: str | None = None  # a class of this file that becomes generic: `Params` -> `Params[B, D]`
+    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)} | {n.arg for n in ast.walk(node) if isinstance(n, ast.arg)}
 
 
 class _Rewriter:
-    def __init__(self, path: pathlib.Path, text: str, float_as: str | None):
-        self.path, self.text = path, text
-        self.lines = text.splitlines(keepends=True)
-        self.tree = ast.parse(text)
-        self.float_as = float_as
-        self.edits: list[tuple[int, int, str]] = []
-        #: Classes of this file that become generic: name -> their sizes (see ``plan``).
-        self.generic: dict[str, list[tuple[str, bool]]] = {}
+    def __init__(self, path: pathlib.Path, float_as: str | None):
+        self.path, self.text, self.float_as = path, path.read_text(), float_as
+        self.lines = self.text.splitlines(keepends=True)
+        self.tree = ast.parse(self.text)
+        self.edits: list[Edit] = []
+        self.generic: dict[str, list[tuple[str, bool]]] = {}  # classes of this file made generic: their sizes
         self.changes: list[str] = []
         self.kept: list[str] = []
         self.taken = defined(self.tree) | set(dir(builtins)) | set(EXPEX_NAMES) | {"Any", "expex"}
-        # what the file calls jaxtyping's names: `from jaxtyping import Float as F`, `import jaxtyping as jt`
-        self.names: dict[str, str] = {}
-        self.modules: set[str] = set()
+        self.names: dict[str, str] = {}  # what the file calls jaxtyping's names: `from jaxtyping import Float as F`
+        self.modules: set[str] = set()  # and jaxtyping itself: `import jaxtyping as jt`
         self.imports: list[ast.ImportFrom | ast.Import] = []
         for node in ast.walk(self.tree):
             if isinstance(node, ast.ImportFrom) and node.module == "jaxtyping":
                 self.imports.append(node)
-                for a in node.names:
-                    self.names[a.asname or a.name] = a.name
-            elif isinstance(node, ast.Import):
-                for a in node.names:
-                    if a.name == "jaxtyping":
-                        self.modules.add(a.asname or a.name)
-                        self.imports.append(node)
-
-    # -------------------------------------------------------------- reading annotations
+                self.names.update({a.asname or a.name: a.name for a in node.names})
+            elif isinstance(node, ast.Import) and any(a.name == "jaxtyping" for a in node.names):
+                self.imports.append(node)
+                self.modules |= {a.asname or a.name for a in node.names if a.name == "jaxtyping"}
 
     def ref(self, node: ast.AST) -> str | None:
         """The jaxtyping name ``node`` refers to (``Float`` for ``F`` or ``jt.Float``), or None."""
@@ -162,229 +120,168 @@ class _Rewriter:
             return
         if isinstance(ann, ast.Constant) and isinstance(ann.value, str):
             raise _Keep(f"a quoted annotation, {ann.value!r}")
-        many = {  # in list[X], tuple[X, ...]: each element may have its own sizes, so X stays as it is
-            id(n) for s in ast.walk(ann)
-            if isinstance(s, ast.Subscript) and isinstance(s.value, (ast.Name, ast.Attribute))
-            and ast.unparse(s.value).split(".")[-1] in ("list", "List", "Sequence", "tuple", "Tuple")
-            and not (ast.unparse(s.value).split(".")[-1] in ("tuple", "Tuple") and not _ellipsis(s.slice))
-            for n in ast.walk(s.slice)
-        }  # fmt: skip
+        many: set[int] = set()  # in list[X], tuple[X, ...]: each element may have its own sizes, so X stays as it is
+        for s in ast.walk(ann):
+            if isinstance(s, ast.Subscript):
+                head, sl = ast.unparse(s.value).split(".")[-1], s.slice
+                ell = isinstance(sl, ast.Tuple) and len(sl.elts) == 2 and getattr(sl.elts[1], "value", None) is Ellipsis
+                if head in ("list", "List", "Sequence") or head in ("tuple", "Tuple") and ell:
+                    many |= {id(n) for n in ast.walk(sl)}
         for node in ast.walk(ann):
             if isinstance(node, ast.Name) and node.id in self.generic and id(node) not in many:
-                yield _Ann(node, None, tuple(DVar(n) if v else DName(n) for n, v in self.generic[node.id]), ref=node.id)
+                yield _Ann(node, node.id, tuple(DVar(n) if v else DName(n) for n, v in self.generic[node.id]), "class")
                 continue
-            name = self.ref(node.value) if isinstance(node, ast.Subscript) else self.ref(node)
-            if isinstance(node, ast.Subscript) and name is not None:
-                if name == "PyTree":
-                    raise _Keep(f"`{ast.unparse(node)}`: expex has no PyTree[...] annotation")
-                if name not in jt.DTYPES:
-                    continue
-                if name not in DTYPES:
-                    raise _Keep(f"`{ast.unparse(node)}`: {name} has no expex name")
-                sl = node.slice
-                if not (isinstance(sl, ast.Tuple) and len(sl.elts) == 2 and isinstance(sl.elts[1], ast.Constant)
-                        and isinstance(sl.elts[1].value, str)):  # fmt: skip
-                    raise _Keep(f"`{ast.unparse(node)}`: not an array type and a shape string", readable=False)
-                array_type, dim_str = sl.elts[0], sl.elts[1].value
-                if isinstance(array_type, ast.Subscript) and self.ref(array_type.value) in jt.DTYPES:
-                    raise _Keep(f"`{ast.unparse(node)}`: a jaxtyping type extended with more axes")
-                try:
-                    dims, _ = jt.parse_shape(dim_str, ast.unparse(node))
-                except Exception as e:
-                    raise _Keep(f"`{ast.unparse(node)}`: {str(e).splitlines()[0]}", readable=False) from None
-                for d in dims:
-                    if isinstance(d, (DBroad, DBroadConst, DVarBroad)):
-                        raise _Keep(f"`{ast.unparse(node)}`: `{d}` broadcasts, which expex's own annotations do not say")
-                scalar = array_type.id if isinstance(array_type, ast.Name) and array_type.id in _SCALARS else None
-                yield _Ann(node, None if scalar else DTYPES[name], dims, scalar)
-            elif name in WHOLE and isinstance(node, (ast.Name, ast.Attribute)):
-                yield _Ann(node, None, (), WHOLE[name])
-            elif name == "PyTree":
-                raise _Keep(f"`{ast.unparse(node)}`: expex has no PyTree annotation")
+            name = self.ref(node.value if isinstance(node, ast.Subscript) else node)
+            written = f"`{ast.unparse(node)}`"
+            if name == "PyTree":
+                raise _Keep(f"{written}: expex has no PyTree{'[...]' * isinstance(node, ast.Subscript)} annotation")
+            if not isinstance(node, ast.Subscript):
+                if name in WHOLE and isinstance(node, (ast.Name, ast.Attribute)):
+                    yield _Ann(node, WHOLE[name], (), "whole")
+                continue
+            if name not in jt.DTYPES:
+                continue
+            if name not in DTYPES:
+                raise _Keep(f"{written}: {name} has no expex name")
+            sl = node.slice
+            if not (isinstance(sl, ast.Tuple) and len(sl.elts) == 2 and isinstance(sl.elts[1], ast.Constant) and isinstance(sl.elts[1].value, str)):
+                raise _Keep(f"{written}: not an array type and a shape string", readable=False)
+            array_type = sl.elts[0]
+            if isinstance(array_type, ast.Subscript) and self.ref(array_type.value) in jt.DTYPES:
+                raise _Keep(f"{written}: a jaxtyping type extended with more axes")
+            try:
+                dims, _ = jt.parse_shape(sl.elts[1].value, ast.unparse(node))
+            except Exception as e:
+                raise _Keep(f"{written}: {str(e).splitlines()[0]}", readable=False) from None
+            for d in dims:
+                if isinstance(d, (DBroad, DBroadConst, DVarBroad)):
+                    raise _Keep(f"{written}: `{d}` broadcasts, which expex's own annotations do not say")
+            if isinstance(array_type, ast.Name) and array_type.id in ("float", "int", "bool", "complex"):
+                yield _Ann(node, array_type.id, (), "whole")  # Float[float, ""] is `float`
+            else:
+                yield _Ann(node, DTYPES[name], dims)
 
-    def sizes(self, found: Sequence[_Ann], params: set[str]) -> list[tuple[str, bool]]:
+    def fn_anns(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[_Ann]:
+        """The jaxtyping annotations of a function: its arguments, result and locals. Raises :class:`_Keep`."""
+        anns = [x.annotation for x in _args(node)] + [node.returns] + [s.annotation for s in own_nodes(node) if isinstance(s, ast.AnnAssign)]
+        return [f for a in anns for f in self.anns(a)]
+
+    def class_anns(self, node: ast.ClassDef) -> list[_Ann]:
+        """Those of a class's fields; raises :class:`_Keep` if a field, or a method of a class with such fields, has
+        one that cannot be rewritten (the class is then kept whole)."""
+        found = [f for s in node.body if isinstance(s, ast.AnnAssign) for f in self.anns(s.annotation)]
+        for m in node.body if found else ():
+            if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                try:
+                    self.fn_anns(m)
+                except _Keep as e:
+                    raise _Keep(f"its method {m.name} has {e}") from None
+        return found
+
+    def sizes(self, found: Sequence[_Ann], params: set[str] = set()) -> list[tuple[str, bool]]:
         """The sizes the annotations name, in order: ``(name, variadic)``; int parameters (``{n}``) excluded."""
         out: dict[str, bool] = {}
-        for a in found:
-            for d in a.dims:
-                if isinstance(d, DVar):
-                    out.setdefault(d.name, True)
-                elif isinstance(d, DName):
-                    out.setdefault(d.name, False)
-                elif isinstance(d, DExpr):
-                    for n in sorted(d.expr.names, key=d.expr.src.find):
-                        if n not in params:
-                            out.setdefault(n, False)
+        for d in (d for a in found for d in a.dims):
+            if isinstance(d, (DVar, DName)):
+                out.setdefault(d.name, isinstance(d, DVar))
+            elif isinstance(d, DExpr):
+                for n in sorted(d.expr.names - params, key=d.expr.src.find):
+                    out.setdefault(n, False)
         return list(out.items())
 
     def rename(self, sizes: Sequence[tuple[str, bool]], avoid: set[str], given: dict[str, str]) -> dict[str, str]:
-        """New names for ``sizes``: ``b`` -> ``B``, ``seq_len`` -> ``SeqLen``; as written, or with a ``_``, if taken."""
+        """New names: ``b`` -> ``B``, ``seq_len`` -> ``SeqLen``; as written, or with a ``_``, if taken."""
         out = dict(given)
         for name, _ in sizes:
-            if name in out:
-                continue
-            used = avoid | set(out.values())
-            for cand in (_camel(name), name, _camel(name) + "_", name + "_"):
-                if cand.isidentifier() and not keyword.iskeyword(cand) and cand not in used:
-                    out[name] = cand
-                    break
+            if name not in out:
+                used = avoid | set(out.values())
+                out[name] = next(c for c in (camel(name), name, camel(name) + "_", name + "_")
+                                 if c.isidentifier() and not keyword.iskeyword(c) and c not in used)  # fmt: skip
         return out
 
-    # -------------------------------------------------------------- writing annotations
-
-    def render(self, a: _Ann, names: dict[str, str]) -> str:
-        if a.ref is not None:
-            return f"{a.ref}[{', '.join(('*' if isinstance(d, DVar) else '') + names[d.name] for d in a.dims)}]"
-        if a.whole is not None and a.dtype is None:
-            return f"\x00{a.whole}\x00"
-        dtype = a.dtype or "Arr"
-        if self.float_as == "f32":
-            dtype = {"Float": "f32", "Int": "i32"}.get(dtype, dtype)
-        dtype = f"\x00{dtype}\x00"  # expex's name, or expex.Float if jaxtyping's Float stays (see finish)
-        if not a.dims:
-            return dtype  # Float[Array, ""]: a scalar
-        items = []
-        for d in a.dims:
-            if isinstance(d, DVar):
-                items.append("*" + names[d.name])
-            elif isinstance(d, DName):
-                items.append(names[d.name])
-            elif isinstance(d, DConst):
-                items.append(str(d.value))
-            elif isinstance(d, DEllipsis):
-                items.append("...")
-            elif d is _ANY:
-                items.append("Any")
-            elif isinstance(d, DExpr):
-                tree = ast.parse(d.expr.src, mode="eval")
-                for n in ast.walk(tree):
-                    if isinstance(n, ast.Name) and n.id in names:
-                        n.id = names[n.id]
-                items.append(ast.unparse(tree))
-        return f"{dtype}[{', '.join(items)}]"
-
-    def span(self, node: ast.AST) -> tuple[int, int]:
-        return (
-            offset(self.lines, node.lineno, node.col_offset),  # type: ignore[attr-defined]
-            offset(self.lines, node.end_lineno or node.lineno, node.end_col_offset or 0),  # type: ignore[attr-defined]
-        )
-
-    def replace(self, found: Sequence[_Ann], names: dict[str, str]) -> list[tuple[int, int, str]]:
+    def replace(self, found: Sequence[_Ann], names: dict[str, str]) -> list[Edit]:
+        """Edits writing the annotations in expex's style. An expex name is put between NULs, settled by :meth:`finish`."""
         out = []
         for a in found:
-            st, en = self.span(a.node)
-            if a.dtype is None and a.whole is not None and isinstance(a.node, ast.Subscript):
-                out.append((st, en, a.whole))  # Float[float, ""] -> float, a Python type
-            else:
-                out.append((st, en, self.render(a, names)))
+            items = []
+            for d in a.dims:
+                if isinstance(d, (DVar, DName)):
+                    items.append("*" * isinstance(d, DVar) + names[d.name])
+                elif isinstance(d, DExpr):
+                    tree = ast.parse(d.expr.src, mode="eval")
+                    for n in ast.walk(tree):
+                        if isinstance(n, ast.Name) and n.id in names:
+                            n.id = names[n.id]
+                    items.append(ast.unparse(tree))
+                else:
+                    items.append(str(d.value) if isinstance(d, DConst) else "..." if isinstance(d, DEllipsis) else "Any")
+            text = a.text
+            if a.kind == "array" and self.float_as == "f32":
+                text = {"Float": "f32", "Int": "i32"}.get(text, text)
+            if a.kind != "class" and not (a.kind == "whole" and isinstance(a.node, ast.Subscript)):
+                text = f"\x00{text}\x00"
+            out.append((*span(self.lines, a.node), f"{text}[{', '.join(items)}]" if items or a.kind == "class" else text))
         return out
 
-    def type_params(self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef, params: list[str]) -> list[tuple[int, int, str]]:
-        """Insert ``[B, T]`` after the name of ``def`` / ``class`` (or extend its type parameters)."""
+    def type_params(self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef, params: list[str]) -> list[Edit]:
+        """Insert ``[B, T]`` after the name of a ``def`` / ``class`` (or extend its type parameters)."""
         if not params:
             return []
         if node.type_params:
-            last = node.type_params[-1]
-            at = self.span(last)[1]
+            at = span(self.lines, node.type_params[-1])[1]
             return [(at, at, ", " + ", ".join(params))]
-        start = offset(self.lines, node.lineno, node.col_offset)
-        m = re.compile(rf"\b(def|class)\s+{re.escape(node.name)}\b").search(self.text, start)
+        m = re.compile(rf"\b(def|class)\s+{re.escape(node.name)}\b").search(self.text, offset(self.lines, node.lineno, node.col_offset))
         assert m is not None
         return [(m.end(), m.end(), f"[{', '.join(params)}]")]
 
-    def decorate(self, node: ast.FunctionDef | ast.AsyncFunctionDef, drop: bool = True) -> list[tuple[int, int, str]]:
-        """``@expex.fn`` directly above the ``def`` (unless it has one); jaxtyping's ``@jaxtyped`` removed if ``drop``."""
-        out: list[tuple[int, int, str]] = []
-        has = False
+    def decorate(self, node: ast.FunctionDef | ast.AsyncFunctionDef, drop: bool = True) -> list[Edit]:
+        """``@expex.fn`` directly above the ``def`` (unless it has one, or builds ``self``); ``@jaxtyped`` removed if ``drop``."""
+        out: list[Edit] = []
+        has = node.name in CONSTRUCTORS
         for d in node.decorator_list:
             target = d.func if isinstance(d, ast.Call) else d
-            text = ast.unparse(target)
-            if text in ("expex.fn", "fn", "expex.jit"):
-                has = True
-            if drop and (self.ref(target) in DECORATORS or text in DECORATORS):
-                st = offset(self.lines, d.lineno, 0)
-                en = offset(self.lines, (d.end_lineno or d.lineno) + 1, 0)
-                out.append((st, en, ""))
-        if not has:
-            at = offset(self.lines, node.lineno, 0)
-            out.append((at, at, " " * node.col_offset + "@expex.fn\n"))
-        return out
+            has |= ast.unparse(target) in ("expex.fn", "fn", "expex.jit")
+            if drop and "jaxtyped" in (self.ref(target), ast.unparse(target)):
+                out.append((offset(self.lines, d.lineno, 0), offset(self.lines, d.end_lineno + 1, 0), ""))  # type: ignore[operator]
+        at = offset(self.lines, node.lineno, 0)
+        return out + [(at, at, " " * node.col_offset + "@expex.fn\n")] * (not has)
 
-    # -------------------------------------------------------------- functions and classes
-
-    def function(
-        self, node: ast.FunctionDef | ast.AsyncFunctionDef, outer: dict[str, str], where: str, keep: bool = False
-    ) -> bool:
-        """Rewrite one function; with ``keep`` (its class is kept), only decorate it."""
-        a = node.args
-        args = [*a.posonlyargs, *a.args, *a.kwonlyargs, *[x for x in (a.vararg, a.kwarg) if x]]
-        params = {x.arg for x in args}
-        locals_ = [
-            s for s in ast.walk(node)
-            if isinstance(s, ast.AnnAssign) and s is not node and _inside(s, node)
-        ]  # fmt: skip
+    def function(self, node: ast.FunctionDef | ast.AsyncFunctionDef, outer: dict[str, str], where: str, keep: bool = False) -> None:
+        """Rewrite one function (its sizes beyond those of its class, ``outer``); with ``keep``, only decorate it."""
         try:
-            found = [f for x in args for f in self.anns(x.annotation)] + list(self.anns(node.returns))
-            found_locals = [f for s in locals_ for f in self.anns(s.annotation)]
-        except _Keep as e:
-            # expex reads jaxtyping as it is: still checked, if expex can read it
+            found = self.fn_anns(node)
+        except _Keep as e:  # expex reads jaxtyping as it is: still checked, if expex can read it
             decorated = e.readable and node.name not in CONSTRUCTORS
-            if decorated:
-                self.edits += self.decorate(node, drop=False)
+            self.edits += self.decorate(node, drop=False) if decorated else []
             if not keep:
-                self.kept.append(f"{where}{node.name}: {e}" + ("; decorated with @expex.fn" if decorated else ""))
-            return False
-        if not found and not found_locals:
-            return False
-        if keep:
-            if node.name not in CONSTRUCTORS:
-                self.edits += self.decorate(node, drop=False)
-            return False
-        sizes = self.sizes(found + found_locals, params)
-        own = [(n, v) for n, v in sizes if n not in outer]
+                self.kept.append(f"{where}{node.name}: {e}" + "; decorated with @expex.fn" * decorated)
+            return
+        if not found or keep:
+            self.edits += self.decorate(node, drop=False) if found else []
+            return
+        own = [(n, v) for n, v in self.sizes(found, {x.arg for x in _args(node)}) if n not in outer]
         names = self.rename(own, self.taken | _names_in(node), outer)
-        self.edits += self.replace(found + found_locals, names)
         tps = [("*" if v else "") + names[n] for n, v in own]
-        self.edits += self.type_params(node, tps)
-        if node.name not in CONSTRUCTORS:
-            self.edits += self.decorate(node)
-        shown = ", ".join(f"{n}->{names[n]}" for n, _ in own if names[n] != n)
-        self.changes.append(f"{where}{node.name}" + (f"[{', '.join(tps)}]" if tps else "") + (f" (renamed {shown})" if shown else ""))
-        return True
+        self.edits += self.replace(found, names) + self.type_params(node, tps) + self.decorate(node)
+        self.changes.append(f"{where}{node.name}" + f"[{', '.join(tps)}]" * bool(tps) + _renamed(own, names))
 
     def cls(self, node: ast.ClassDef) -> None:
-        fields = [s for s in node.body if isinstance(s, ast.AnnAssign)]
         methods = [s for s in node.body if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef))]
-        where = f"{node.name}."
-
-        def kept(why: str) -> None:  # the class and its methods stay jaxtyping's, their sizes having one name
-            self.kept.append(f"class {node.name}: {why}; its methods too (decorated with @expex.fn where readable)")
-            for m in methods:
-                self.function(m, {}, where, keep=True)
-
         try:
-            found = [f for s in fields for f in self.anns(s.annotation)]
-        except _Keep as e:
-            return kept(str(e))
-        if not found:
+            found = self.class_anns(node)
+        except _Keep as e:  # the class and its methods stay jaxtyping's, their sizes having one name
+            self.kept.append(f"class {node.name}: {e}; its methods too (decorated with @expex.fn where readable)")
             for m in methods:
-                self.function(m, {}, where)
+                self.function(m, {}, f"{node.name}.", keep=True)
             return
-        sizes = self.generic.get(node.name) or self.sizes(found, set())
-        body_names = set().union(*(_names_in(m) for m in methods)) if methods else set()
-        names = self.rename(sizes, self.taken | body_names | {node.name}, {})
-        saved = (list(self.edits), list(self.changes), len(self.kept))
+        sizes = self.generic.get(node.name) or self.sizes(found)
+        names = self.rename(sizes, self.taken | {node.name}.union(*map(_names_in, methods)), {}) if found else {}
         for m in methods:
-            if not self.function(m, names, where) and len(self.kept) > saved[2]:
-                why = self.kept[saved[2]].split(": ", 1)[1].split("; decorated")[0]
-                self.edits, self.changes = saved[0], saved[1]
-                del self.kept[saved[2] :]
-                return kept(f"its method {m.name} has {why}")
-        self.edits += self.replace(found, names)
-        tps = [("*" if v else "") + names[n] for n, v in sizes]
-        self.edits += self.type_params(node, tps)
-        shown = ", ".join(f"{n}->{names[n]}" for n, _ in sizes if names[n] != n)
-        self.changes.append(f"class {node.name}[{', '.join(tps)}]" + (f" (renamed {shown})" if shown else ""))
+            self.function(m, names, f"{node.name}.")
+        if found:
+            tps = [("*" if v else "") + names[n] for n, v in sizes]
+            self.edits += self.replace(found, names) + self.type_params(node, tps)
+            self.changes.append(f"class {node.name}[{', '.join(tps)}]" + _renamed(sizes, names))
 
     def visit(self, body: list[ast.stmt], where: str = "") -> None:
         for node in body:
@@ -394,121 +291,74 @@ class _Rewriter:
                 self.function(node, {}, where)
                 self.visit(node.body, f"{where}{node.name}.<locals>.")  # nested functions are their own
             elif isinstance(node, (ast.If, ast.Try, ast.With)):
-                self.visit(getattr(node, "body", []), where)
-                self.visit(getattr(node, "orelse", []), where)
+                self.visit(node.body + getattr(node, "orelse", []), where)
             elif isinstance(node, (ast.AnnAssign, ast.Assign)) and where == "":
-                value = node.value if isinstance(node, ast.Assign) else node.annotation
                 try:
-                    if value is not None and any(True for _ in self.anns(value)):
+                    if any(True for _ in self.anns(node.value if isinstance(node, ast.Assign) else node.annotation)):
                         target = ast.unparse(node.targets[0] if isinstance(node, ast.Assign) else node.target)
                         self.kept.append(f"{target}: an alias at module level, whose sizes no function declares")
                 except _Keep:
                     pass
 
-    # -------------------------------------------------------------- imports
-
-    def finish(self) -> None:
-        """Settle expex's names and the imports.
-
-        Edits write expex's names between NUL characters, as placeholders: ``Float``
-        is expex's unless the file still uses jaxtyping's ``Float`` (in what was
-        kept), in which case it is ``expex.Float``. jaxtyping's names that are no
-        longer used are dropped from its imports, and its import if none is.
-        """
-        spans = [(st, en, "") for st, en, _ in self.edits] + [(*self.span(i), "") for i in self.imports]
-        rest = apply_edits(self.text, spans)  # the code that stays as it was, imports aside
-
-        def used(name: str, attr: bool = False) -> bool:
-            return re.search(rf"(?<![\w.]){re.escape(name)}" + (r"\s*\." if attr else r"\b"), rest) is not None
-
-        dropped = {n for n in self.names if not used(n)}
-        have = defined(self.tree) - dropped
-        from_expex = {
-            a.asname or a.name for n in self.tree.body if isinstance(n, ast.ImportFrom) and n.module == "expex" for a in n.names
-        }
-
-        def settle(m: re.Match[str]) -> str:
-            name = m.group(1)
-            return f"expex.{name}" if name in have and name not in from_expex else name
-
-        self.edits = [(st, en, re.sub(r"\x00(\w+)\x00", settle, t)) for st, en, t in self.edits]
-        new_text = " ".join(t for _, _, t in self.edits)
-        self.edits += import_edits(self.tree, self.text, new_text, need_expex=True, have=have)
-        if re.search(r"(?<![\w.])Any\b", new_text) and "Any" not in have:
-            at = self._after_imports()
-            self.edits.append((at, at, "from typing import Any\n"))
-        for imp in self.imports:
-            if isinstance(imp, ast.ImportFrom):
-                keep = [a for a in imp.names if a.name == "*" or (a.asname or a.name) not in dropped]
-                if len(keep) == len(imp.names):
-                    continue
-                if keep:
-                    names = ", ".join(a.name if a.asname is None else f"{a.name} as {a.asname}" for a in keep)
-                    self.edits.append((*self.span(imp), f"from jaxtyping import {names}"))
-                else:
-                    self.edits.append(self._drop_statement(imp))
-            else:
-                alias = next(a.asname or a.name for a in imp.names if a.name == "jaxtyping")
-                if len(imp.names) == 1 and not used(alias, attr=True):
-                    self.edits.append(self._drop_statement(imp))
-
-    def _drop_statement(self, stmt: ast.stmt) -> tuple[int, int, str]:
-        """Remove a whole-line statement; ``pass`` if it was the only one in its block."""
-        st = offset(self.lines, stmt.lineno, 0)
-        en = offset(self.lines, (stmt.end_lineno or stmt.lineno) + 1, 0)
-        for parent in ast.walk(self.tree):
-            for name in ("body", "orelse"):
-                block = getattr(parent, name, None)
-                if isinstance(block, list) and block == [stmt] and parent is not self.tree:
-                    return (st, en, " " * stmt.col_offset + "pass\n")
-        return (st, en, "")
-
-    def _after_imports(self) -> int:
-        last = None
-        for node in self.tree.body:
-            if isinstance(node, (ast.Import, ast.ImportFrom)):
-                last = node
-            elif last is not None or not (isinstance(node, ast.Expr) and isinstance(getattr(node, "value", None), ast.Constant)):
-                break
-        return offset(self.lines, (last.end_lineno or last.lineno) + 1, 0) if last is not None else 0
-
     def plan(self) -> None:
         """The classes of this file that become generic, with their sizes in order.
 
-        A class whose fields are annotated with jaxtyping gets the sizes they name
-        as type parameters; a class with a field of such a class (``initial:
-        ParamsInitial``) gets that class's sizes too, and the field says them
-        (``ParamsInitial[StateDim]``), as do the functions that take it: jaxtyping's
-        names mean the same size throughout, which expex says by passing them on.
+        A class whose fields are annotated with jaxtyping gets the sizes they name as
+        type parameters; a class with a field of such a class (``initial: Initial``)
+        gets that class's sizes too, and the field says them (``Initial[State]``), as
+        do the functions that take it: jaxtyping's names mean one size throughout.
         """
         classes = {n.name: n for n in self.tree.body if isinstance(n, ast.ClassDef) and not n.type_params}
-        own: dict[str, list[tuple[str, bool]]] = {}
+        sizes: dict[str, list[tuple[str, bool]]] = {}
         refs: dict[str, list[str]] = {}
         for name, c in classes.items():
-            fields = [s.annotation for s in c.body if isinstance(s, ast.AnnAssign)]
-            methods = [s for s in c.body if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef))]
             try:
-                found = [f for a in fields for f in self.anns(a)]
-                for m in methods:  # a method kept as jaxtyping keeps its class so
-                    ma = m.args
-                    for x in [*ma.posonlyargs, *ma.args, *ma.kwonlyargs, *[y for y in (ma.vararg, ma.kwarg) if y]]:
-                        list(self.anns(x.annotation))
-                    list(self.anns(m.returns))
+                sizes[name] = self.sizes(self.class_anns(c))
             except _Keep:
                 continue
-            own[name] = self.sizes(found, set())
+            fields = [s.annotation for s in c.body if isinstance(s, ast.AnnAssign)]
             refs[name] = [n.id for a in fields for n in ast.walk(a) if isinstance(n, ast.Name) and n.id in classes and n.id != name]
-        sizes = {n: list(v) for n, v in own.items()}
         changed = True
         while changed:
             changed = False
             for n in sizes:
-                for r in refs[n]:
-                    for item in sizes.get(r, ()):
-                        if item[0] not in {x for x, _ in sizes[n]}:
-                            sizes[n].append(item)
-                            changed = True
+                for item in (item for r in refs[n] for item in sizes.get(r, ())):
+                    if item[0] not in {x for x, _ in sizes[n]}:
+                        sizes[n].append(item)
+                        changed = True
         self.generic = {n: v for n, v in sizes.items() if v and sum(var for _, var in v) <= 1}
+
+    def finish(self) -> None:
+        """Settle expex's names and the imports.
+
+        Edits write expex's names between NULs: ``Float`` is expex's unless the file
+        still uses jaxtyping's ``Float`` (in what was kept), in which case it is
+        ``expex.Float``. jaxtyping's names no longer used are dropped from its
+        imports, and its import if none is.
+        """
+        rest = apply_edits(self.text, [(st, en, "") for st, en, _ in self.edits] + [(*span(self.lines, i), "") for i in self.imports])
+        dropped = {n for n in self.names if find_name(rest, n) < 0}
+        have = defined(self.tree) - dropped
+        from_expex = {a.asname or a.name for n in self.tree.body if isinstance(n, ast.ImportFrom) and n.module in ("expex", "expex.types") for a in n.names}
+        settle = lambda m: f"expex.{'types.' * (m[1] in TYPES_NAMES)}{m[1]}" if m[1] in have - from_expex else m[1]  # noqa: E731
+        self.edits = [(st, en, re.sub(r"\x00(\w+)\x00", settle, t)) for st, en, t in self.edits]
+        self.edits += import_edits(self.tree, self.text, " ".join(t for _, _, t in self.edits), module=True, have=have)
+        for imp in self.imports:
+            if isinstance(imp, ast.ImportFrom):
+                keep = [a for a in imp.names if a.name == "*" or (a.asname or a.name) not in dropped]
+                if keep and len(keep) < len(imp.names):
+                    names = ", ".join(a.name if a.asname is None else f"{a.name} as {a.asname}" for a in keep)
+                    self.edits.append((*span(self.lines, imp), f"from jaxtyping import {names}"))
+                elif not keep:
+                    self.edits.append(self.drop(imp))
+            elif len(imp.names) == 1 and not re.search(rf"(?<![\w.]){re.escape(imp.names[0].asname or 'jaxtyping')}\s*\.", rest):
+                self.edits.append(self.drop(imp))
+
+    def drop(self, stmt: ast.stmt) -> Edit:
+        """Remove a whole-line statement; ``pass`` if it was the only one in its block."""
+        alone = any(getattr(p, f, None) == [stmt] for p in ast.walk(self.tree) if p is not self.tree for f in ("body", "orelse"))
+        st, en = offset(self.lines, stmt.lineno, 0), offset(self.lines, stmt.end_lineno + 1, 0)  # type: ignore[operator]
+        return (st, en, " " * stmt.col_offset + "pass\n" if alone else "")
 
     def run(self) -> Migration:
         if self.names or self.modules:
@@ -516,84 +366,47 @@ class _Rewriter:
             self.visit(self.tree.body)
         if self.edits:
             self.finish()
-        new = apply_edits(self.text, self.edits)
-        return Migration(self.path, self.text, new, self.changes, self.kept)
+        return Migration(self.path, self.text, apply_edits(self.text, self.edits), self.changes, self.kept)
 
 
-def _ellipsis(sl: ast.expr) -> bool:
-    """Is the subscript ``sl`` that of ``tuple[X, ...]``?"""
-    return isinstance(sl, ast.Tuple) and len(sl.elts) == 2 and isinstance(sl.elts[1], ast.Constant) and sl.elts[1].value is Ellipsis
-
-
-def _inside(stmt: ast.AST, fn: ast.AST) -> bool:
-    """Is ``stmt`` in ``fn``'s own body (not in a nested function or class)?"""
-    stack = list(getattr(fn, "body", []))
-    while stack:
-        n = stack.pop()
-        if n is stmt:
-            return True
-        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
-            continue
-        stack.extend(ast.iter_child_nodes(n))
-    return False
+def _renamed(sizes: Sequence[tuple[str, bool]], names: dict[str, str]) -> str:
+    shown = ", ".join(f"{n}->{names[n]}" for n, _ in sizes if names[n] != n)
+    return f" (renamed {shown})" if shown else ""
 
 
 # ------------------------------------------------------------------ the command line
 
-USAGE = """\
-usage: python -m expex migrate jaxtyping PATH [PATH ...] [--write] [--float f32]
-
-  Rewrite jaxtyping annotations (Float[Array, "b t d"]) in expex's style
-  (Float[B, T, D], with the sizes as type parameters and @expex.fn on the
-  function). Prints a diff; --write applies it. Directories are searched for
-  .py files. --float f32 writes Float as f32 and Int as i32 (stricter than
-  jaxtyping, which accepts any float or integer dtype).
-"""
-
-
-def _files(paths: Sequence[str]) -> Iterator[pathlib.Path]:
-    for p in map(pathlib.Path, paths):
-        if p.is_dir():
-            yield from sorted(x for x in p.rglob("*.py") if not any(part.startswith(".") for part in x.parts))
-        else:
-            yield p
-
 
 def main(argv: Sequence[str]) -> int:
-    args = list(argv)
-    if not args or args[0] in ("-h", "--help") or args[0] != "jaxtyping":
-        print(USAGE, end="", file=sys.stdout if args[:1] in (["-h"], ["--help"]) else sys.stderr)
-        return 0 if args[:1] in (["-h"], ["--help"]) else 2
-    args = args[1:]
-    write = "--write" in args
-    float_as = None
-    if "--float" in args:
-        i = args.index("--float")
-        float_as = args[i + 1] if i + 1 < len(args) else None
-        if float_as not in ("f32", "Float"):
-            print("--float takes f32 or Float", file=sys.stderr)
-            return 2
-        del args[i : i + 2]
-    paths = [a for a in args if a != "--write"]
-    if not paths or any(a.startswith("-") for a in paths):
-        print(USAGE, end="", file=sys.stderr)
-        return 2
+    """``python -m expex migrate jaxtyping PATH ... [--write] [--float f32]``."""
+    cli = argparse.ArgumentParser(
+        prog="python -m expex migrate",
+        description="Rewrite jaxtyping annotations (Float[Array, \"b t d\"]) in expex's style (Float[B, T, D], with the sizes "
+        "as type parameters and @expex.fn on the function). Prints a diff; --write applies it.",
+    )  # fmt: skip
+    cli.add_argument("what", choices=["jaxtyping"])
+    cli.add_argument("paths", nargs="+", help="files, or directories searched for .py files")
+    cli.add_argument("--write", action="store_true", help="apply the rewrite")
+    cli.add_argument("--float", choices=["f32", "Float"], help="f32 writes Float as f32 and Int as i32 (jaxtyping's accept any)")
+    args = cli.parse_args(argv)
     n = 0
-    for f in _files(paths):
-        try:
-            m = migrate(f, float_as=float_as)
-        except (OSError, SyntaxError, UnicodeDecodeError) as e:
-            print(f"{f}: skipped ({type(e).__name__}: {e})", file=sys.stderr)
-            continue
-        if m.changed:
-            n += 1
-            if write:
-                m.apply()
-                print(f"rewrote {f}: " + "; ".join(m.changes))
-            else:
-                print(m.diff(), end="")
-        for k in m.kept:
-            print(f"{f}: kept as jaxtyping (expex reads it as is): {k}")
-    if write:
+    for p in map(pathlib.Path, args.paths):
+        files = sorted(x for x in p.rglob("*.py") if not any(part.startswith(".") for part in x.parts)) if p.is_dir() else [p]
+        for f in files:
+            try:
+                m = migrate(f, float_as=args.float)
+            except (OSError, SyntaxError, UnicodeDecodeError) as e:
+                print(f"{f}: skipped ({type(e).__name__}: {e})", file=sys.stderr)
+                continue
+            if m.changed:
+                n += 1
+                if args.write:
+                    m.apply()
+                    print(f"rewrote {f}: " + "; ".join(m.changes))
+                else:
+                    print(m.diff(), end="")
+            for k in m.kept:
+                print(f"{f}: kept as jaxtyping (expex reads it as is): {k}")
+    if args.write:
         print(f"{n} file{'s' if n != 1 else ''} rewritten")
     return 0
