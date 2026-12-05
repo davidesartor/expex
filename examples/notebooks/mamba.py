@@ -65,7 +65,7 @@ forward = jax.jit(lambda m, t: m(t))  # checked while tracing, then plain XLA
 sample = jax.jit(lambda m, p, k: m.generate(p, 16, k))
 print("logits", forward(model, tokens[0]).shape, "for one sequence;", forward(model, tokens).shape, "for the batch")
 print("sampled", sample(model, tokens[0, :8], jr.key(2)))
-print("how the loop in selective_scan ran:", mamba.selective_scan.flow)
+print("how the loop in selective_scan ran:", expex.explain(mamba.selective_scan).flow)
 
 # %% [markdown]
 # ## What the annotations give

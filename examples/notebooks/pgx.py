@@ -75,9 +75,9 @@ for row in state.board[0]:
 # eight directions one `lax.scan`:
 
 # %%
-print("ConnectFour.step: ", ConnectFour.step.flow)
-print("line_length:      ", connect_four.line_length.flow)
-print("Othello.play:     ", Othello.play.flow)
+print("ConnectFour.step: ", expex.explain(ConnectFour.step).flow)
+print("line_length:      ", expex.explain(connect_four.line_length).flow)
+print("Othello.play:     ", expex.explain(Othello.play).flow)
 
 # %% [markdown]
 # ## What the annotations give

@@ -60,21 +60,21 @@ print(expex.debug.shapes(search.muzero_action_selection))
 # %%
 mdp = random_mdp(jr.key(0), 12, 4)
 roots = mdp.root(jnp.arange(8))  # 8 roots: mapped over the states
-print("roots:", expex.show(roots))
+print("roots:", jax.tree.map(jnp.shape, roots))
 
 for policy in (muzero_policy, gumbel_muzero_policy):
     out = jax.jit(policy, static_argnums=(3, 4))(mdp, jr.key(1), roots, recurrent_fn, 32)
     print(f"{policy.__name__}: actions {out.action}, root visits of tree 0 {out.search_tree.children_visits[0, ROOT]}")
-print("trees:", expex.show(out.search_tree))
+print("trees:", jax.tree.map(jnp.shape, out.search_tree))
 
 # %% [markdown]
 # The loops and branches were staged as written: `while` as `lax.while_loop`, `for` as
 # `lax.scan`, `if` as `lax.cond`:
 
 # %%
-print("Tree.simulate:", Tree.simulate.flow)
-print("Tree.backward:", Tree.backward.flow)
-print("search:       ", search.search.flow)
+print("Tree.simulate:", expex.explain(Tree.simulate).flow)
+print("Tree.backward:", expex.explain(Tree.backward).flow)
+print("search:       ", expex.explain(search.search).flow)
 
 # %% [markdown]
 # ## What the annotations give

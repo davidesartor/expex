@@ -520,6 +520,6 @@ if __name__ == "__main__":
     for policy in (muzero_policy, gumbel_muzero_policy):
         out = jax.jit(policy, static_argnums=(3, 4))(mdp, jr.key(1), roots, recurrent_fn, 32)
         print(f"{policy.__name__}: actions {out.action}, root visits of tree 0 {out.search_tree.children_visits[0, ROOT]}")
-    print("how simulate() ran:", Tree.simulate.flow)
-    print("how backward() ran:", Tree.backward.flow)
-    print("how search() ran:", search.flow)
+    print("how simulate() ran:", expex.explain(Tree.simulate).flow)
+    print("how backward() ran:", expex.explain(Tree.backward).flow)
+    print("how search() ran:", expex.explain(search).flow)

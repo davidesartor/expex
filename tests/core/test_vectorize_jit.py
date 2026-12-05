@@ -1,4 +1,4 @@
-"""``.vectorize`` / ``@expex.vectorize`` (vectorising from the signature) and ``jax.jit`` on typed functions."""
+"""``.vectorize`` / ``@expex.fn(vectorize=True)`` (vectorising from the signature) and ``jax.jit`` on typed functions."""
 
 import warnings
 from typing import NamedTuple
@@ -203,23 +203,6 @@ def test_nested_lift_traces_each_function_once_per_example_shape():
     assert out.shape == (32,)
     # tracing and checking see one example at each level, never the batch
     assert calls == {"inner": 1, "outer": 1}
-
-
-def test_rows_chunk_runs_like_lax_map():
-    @fn
-    def f[N, D](xs: f32[N, D], chunk: Static[int]) -> f32[N]:
-        out = []
-        for x in expex.rows(xs, chunk=chunk):
-            out.append(jnp.tanh(x).sum())
-        return jnp.asarray(out)
-
-    xs = jr.normal(jr.key(0), (7, 3))
-    ref = jnp.tanh(xs).sum(-1)
-    assert jnp.allclose(f(xs, 1), ref)
-    assert jnp.allclose(jax.jit(lambda v: f(v, 1))(xs), ref)
-    assert "lax.map in chunks of 1" in "".join(expex.explain(f).flow.values())
-    assert jnp.allclose(jax.jit(lambda v: f(v, 3))(xs), ref, atol=1e-6)
-    assert "lax.map in chunks of 3" in "".join(expex.explain(f).flow.values())
 
 
 def test_lift_option_and_forward_references():

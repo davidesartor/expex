@@ -63,16 +63,17 @@ for f in (train.train_step, train.hidden, train.logits):
 # %% [markdown]
 # ## Shardings from the annotations
 #
-# `expex.device_put(state, mesh, B="data", D="model")` places every array by the names in its
-# annotation: a `f32[Vocab, D]` embedding is split by columns over `"model"`, a batch `Int[B, T]`
-# by rows over `"data"`, and everything else is replicated.
+# `jax.device_put(state, expex.shardings(state, mesh, B="data", D="model"))` places every
+# array by the names in its annotation (`train.place` does just that): a `f32[Vocab, D]`
+# embedding is split by columns over `"model"`, a batch `Int[B, T]` by rows over `"data"`,
+# and everything else is replicated.
 
 # %%
 mesh = train.make_mesh(8)
 print(f"mesh: {dict(mesh.shape)}, names: {train.NAMES}")
-state = expex.device_put(train.init(), mesh, **train.NAMES)
+state = train.place(train.init(), mesh)
 model = state["model"]
-tokens = expex.device_put(train.batch(0), mesh, annotation=train.TOKENS, **train.NAMES)
+tokens = train.place(train.batch(0), mesh, annotation=train.TOKENS)
 hidden = expex.shard(train.hidden, mesh, **train.NAMES)(model, tokens)
 adam = state["opt"][1][0]  # chain(clip, adamw): adamw's state
 
@@ -143,7 +144,7 @@ error
 
 # %%
 try:
-    expex.device_put(train.batch(0)[:30], mesh, annotation=train.TOKENS, **train.NAMES)
+    train.place(train.batch(0)[:30], mesh, annotation=train.TOKENS)
 except ValueError as e:
     print(e)
 

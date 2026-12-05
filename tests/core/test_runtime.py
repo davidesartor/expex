@@ -12,8 +12,9 @@ import jax.random as jr
 
 import expex
 from expex import (
-    Arr, Bool, Dim, Float, Int, Key, ShapeError, StageError, Static, config, f32, fn, i32,
+    Bool, Dim, Float, Int, Key, ShapeError, StageError, Static, config, f32, fn, i32,
 )  # fmt: skip
+from expex.types import Arr
 
 
 @fn
@@ -564,32 +565,28 @@ def test_hints():
     assert "Hint" not in hint(a, jnp.ones((2, 4)))
 
 
-def test_info():
-    @fn(vectorize=True)
+def test_explain():
+    @fn(vectorize=False)
     def pad[B, T](x: f32[B, T]) -> f32[B, T + 1]:
         return jnp.pad(x, ((0, 0), (0, 1)))
 
-    text = pad.info()
-    assert "pad[B, T](x: f32[B, T]) -> f32[B, T + 1]" in text and "options: vectorize" in text
+    text = str(expex.explain(pad))
+    assert "pad[B, T](x: f32[B, T]) -> f32[B, T + 1]" in text and "vectorize=False" in text
     assert "not converted (no control flow to convert)" in text
+    assert "check: " in text and "proved for all sizes" in text
+    assert expex.explain(pad).options["jit"] is False
 
     @fn
     def diff[T](x: f32[T]) -> f32[T - 1]:
         assert T >= 2
         return x[1:]
 
-    assert "where T >= 2" in diff.info()
+    assert "where T >= 2" in str(expex.explain(diff))
+    assert expex.explain(fn(jit=True, donate="auto")(diff)).options["donate"] == "auto"
 
 
-def test_show_and_scoped_config():
+def test_scoped_config():
     import expex
-
-    class P(NamedTuple):
-        w: Any
-        b: Any
-
-    tree = {"p": P(jnp.ones((3, 3)), jnp.zeros(3, jnp.int32)), "k": jr.key(0), "n": 2.0}
-    assert expex.show(tree) == "{k: Key[()], n: Python float, p: P(w=f32[3, 3], b=i32[3])}"
 
     @fn
     def bad[T](x: f32[T]) -> f32[T]:

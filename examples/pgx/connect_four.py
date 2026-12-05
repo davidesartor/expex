@@ -144,5 +144,5 @@ if __name__ == "__main__":
     print("game 0 at the end:")
     for row in state.board[0]:
         print(" ", " ".join(".xo"[int(v) + 1] for v in row))
-    print("how drop() ran:", ConnectFour.drop.flow)
-    print("how line_length() ran:", line_length.flow)
+    print("how drop() ran:", expex.explain(ConnectFour.drop).flow)
+    print("how line_length() ran:", expex.explain(line_length).flow)

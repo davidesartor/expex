@@ -153,7 +153,7 @@ def test_bound_methods_and_random_functions(mesh):
 
     g = shard(dropout, mesh, B="data", D="model")
     assert g(x).sharding.spec == P("data", "model")
-    assert not jnp.array_equal(g(x), g(x))  # a fresh key per call, as expex.jit
+    assert not jnp.array_equal(g(x), g(x))  # a fresh key per call, as with jit=True
     assert jnp.array_equal(g(x, key=jr.key(0)), dropout(x, key=jr.key(0)))
 
 

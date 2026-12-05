@@ -99,10 +99,14 @@ def test_stacked_model():
 
 def test_compile_cache(tmp_path):
     old = jax.config.jax_compilation_cache_dir
+    path = str(tmp_path / "cache")
     try:
-        path = expex.compile_cache(str(tmp_path / "cache"), min_compile_seconds=0.0)
+        expex.config.compile_cache = path
         assert os.path.isdir(path) and jax.config.jax_compilation_cache_dir == path
         assert jax.jit(lambda x: x * 2 + 1)(jnp.ones(3)).shape == (3,)
+        with expex.config(compile_cache=str(tmp_path / "other")):
+            assert jax.config.jax_compilation_cache_dir == str(tmp_path / "other")
+        assert jax.config.jax_compilation_cache_dir == path
     finally:
+        expex.config.compile_cache = None
         jax.config.update("jax_compilation_cache_dir", old)
-        jax.config.update("jax_persistent_cache_min_compile_time_secs", 1.0)

@@ -72,9 +72,9 @@ for lo in range(0, cfg.num_updates, 20):
 # Each Python loop in `train` was staged as a `lax.scan`, and the `if` in `Env.step` as a select:
 
 # %%
-for line, how in ppo.train.flow.items():
+for line, how in expex.explain(ppo.train).flow.items():
     print(f"line {line}: {how}")
-print(ppo.Env.step.flow)
+print(expex.explain(ppo.Env.step).flow)
 
 # %% [markdown]
 # ## What the annotations give

@@ -185,4 +185,4 @@ if __name__ == "__main__":
     print("game 0 at the end (x: the player to move, o: the other):")
     for row in state.board[0].reshape(8, 8):
         print(" ", " ".join(".xo"[int(v)] for v in row))
-    print("how play() ran:", Othello.play.flow)
+    print("how play() ran:", expex.explain(Othello.play).flow)

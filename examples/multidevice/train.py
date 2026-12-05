@@ -135,6 +135,11 @@ def train(state: dict[str, Any], mesh, start: int, stop: int, save_at: int | Non
     return losses, times, donated, {"model": model, "opt": opt_state}
 
 
+def place(tree: Any, mesh, annotation: Any = None) -> Any:
+    """``tree`` on the mesh, each array split as its annotation (or ``annotation=``) and ``NAMES`` say."""
+    return jax.device_put(tree, expex.shardings(tree, mesh, annotation=annotation, **NAMES))
+
+
 def check_shardings(state: Any, mesh) -> int:
     """Assert that every array of ``state`` is placed as ``expex.shardings`` says; the number checked."""
     want = expex.shardings(state, mesh, **NAMES)
@@ -152,7 +157,7 @@ def run_alone() -> dict[str, Any]:
         loaded = expex.load(template, args.resume, mesh=mesh, names=NAMES)  # each array onto its devices
         start, state = int(loaded.pop("step")), loaded
     else:
-        start, state = 0, expex.device_put(init(), mesh, **NAMES)
+        start, state = 0, place(init(), mesh)
     checked = check_shardings(state, mesh)
     losses, times, donated, state = train(state, mesh, start, args.steps, args.save_at, args.ckpt)
     check_shardings(state, mesh)
@@ -182,7 +187,7 @@ def main() -> None:
     print(f"names: {NAMES}\n")
 
     # 1. Shardings, read off the annotations: no PartitionSpec written anywhere.
-    state = expex.device_put(init(), mesh, **NAMES)
+    state = place(init(), mesh)
     model, tokens = state["model"], batch(0)
     D, F, V = CONFIG["D"], CONFIG["F"], CONFIG["Vocab"]
     print(f"  {'array':<26} {'shape':<14} {'spec':<26} {'per device':<13}")
@@ -194,7 +199,7 @@ def main() -> None:
     adam = state["opt"][1][0]  # chain(clip, adamw): adamw's ScaleByAdamState
     show("opt mu.blocks[0].attn.wq", adam.mu.blocks[0].attn.wq, (D // 2, D))
     show("opt count (replicated)", adam.count, ())
-    tokens = expex.device_put(tokens, mesh, annotation=TOKENS, **NAMES)
+    tokens = place(tokens, mesh, annotation=TOKENS)
     show("tokens  Int[B, T]", tokens, (BATCH // 4, SEQ + 1))
     h = expex.shard(hidden, mesh, **NAMES)(model, tokens)
     show("hidden  f32[B, T, D]", h, (BATCH // 4, SEQ + 1, D // 2))
@@ -253,7 +258,7 @@ def main() -> None:
     held = sum(x.addressable_shards[0].data.nbytes for x in jax.tree.leaves(state))
     print(f"\nparameters + optimizer state: {total / 1e6:.2f} MB in all, {held / 1e6:.2f} MB on each device"
           " ('model' halves it, 'data' replicates it)")  # fmt: skip
-    tokens = expex.device_put(batch(0), mesh, annotation=TOKENS, **NAMES)
+    tokens = place(batch(0), mesh, annotation=TOKENS)
     compiled = jax.jit(train_step).lower(state["model"], state["opt"], tokens).compile()
     xla = compiled.cost_analysis()["flops"]
     estimate = 3 * BATCH * float(cost.flops.value) / 8  # forward + backward ~ 3 forwards, over 8 devices

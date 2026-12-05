@@ -304,7 +304,8 @@ def train[H, T, N](key: Key, cfg: Config, net: Net[H] | None = None):
             key, perm_key = jr.split(key)
             order = jr.permutation(perm_key, batch_size)
             data = take(flatten_time((traj, advantages, targets), batch_size), order)
-            for batch, adv, target in expex.rows(split_rows(data, cfg.num_minibatches)):
+            batches, batch_advantages, batch_targets = split_rows(data, cfg.num_minibatches)
+            for batch, adv, target in zip(batches, batch_advantages, batch_targets):
                 grads, _aux = jax.grad(Net.loss, has_aux=True)(net, batch, adv, target, cfg)
                 updates, opt_state = optimizer.update(grads, opt_state, net)
                 net = optax.apply_updates(net, updates)
@@ -322,5 +323,5 @@ if __name__ == "__main__":
         chunk = returns[lo : lo + 40]
         print(f"updates {lo:3d}-{lo + 39:3d}: mean episode return {jnp.nanmean(chunk):6.1f}")
     print("\nhow the loops in train() ran:")
-    for line, how in train.flow.items():
+    for line, how in expex.explain(train).flow.items():
         print(f"  line {line}: {how}")

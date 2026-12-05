@@ -63,11 +63,11 @@ model = NeRF.create(jr.key(0), depth=8, width=64, width_condition=32)
 pose = jnp.array([[1.0, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 4.0]])  # camera-to-world: at z = 4, looking down -z
 ys, xs = jnp.meshgrid(jnp.arange(8.0), jnp.arange(8.0), indexing="ij")
 rays = nerf.camera_ray(pose, 10.0, xs.ravel(), ys.ravel(), 8, 8)  # mapped over the 64 pixels
-print("rays:", expex.show(rays))
+print("rays:", jax.tree.map(jnp.shape, rays))
 
 render = jax.jit(NeRF.__call__, static_argnums=4)
 coarse, fine = render(model, rays, jr.key(1), jr.key(2), True)
-print("coarse:", expex.show(coarse))
+print("coarse:", jax.tree.map(jnp.shape, coarse))
 print("fine opacity:\n", np.asarray(fine.acc.reshape(8, 8)).round(2))
 
 # %% [markdown]

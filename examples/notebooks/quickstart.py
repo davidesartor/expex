@@ -69,7 +69,7 @@ def safe_log(x: f32) -> f32:  # written for one number, called on arrays
 
 
 print(jax.jit(rnn)(0.1 * jr.normal(key, (8, 8)), jnp.ones((20, 8))).shape)
-print("how the loop ran:", rnn.flow)
+print("how the loop ran:", expex.explain(rnn).flow)
 print(safe_log(jnp.array([2.0, 0.0, -1.0])))
 
 # %% [markdown]

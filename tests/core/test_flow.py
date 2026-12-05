@@ -6,7 +6,7 @@ import jax
 import jax.numpy as jnp
 
 import expex
-from expex import StageError, Static, f32, fn, i32
+from expex import Batch, StageError, Static, f32, fn, i32
 
 
 def both(f, *args, **kw):
@@ -625,21 +625,48 @@ def test_loop_lowering_can_be_switched_off(monkeypatch):
     assert n_eqns(total, jnp.arange(4.0)) > 4
 
 
-def test_rows_stack_and_reversed():
+@expex.struct
+class Step:
+    r: f32
+    d: f32
+
+
+def test_loop_over_a_batched_struct_stack_and_reversed():
     @fn
-    def returns[T](reward: f32[T], done: f32[T], gamma: Static[float] = 0.9) -> f32[T]:
+    def returns[T](steps: Batch[Step, T], gamma: Static[float] = 0.9) -> f32[T]:
         g = 0.0
         out = []
-        for step in reversed(expex.rows({"r": reward, "d": done})):
-            g = step["r"] + gamma * g * (1 - step["d"])
+        for step in reversed(steps):  # a batched struct: its rows
+            g = step.r + gamma * g * (1 - step.d)
             out.append({"g": g})
         return expex.stack(out)["g"][::-1]
 
     r = jnp.array([1.0, 2.0, 3.0, 4.0])
     d = jnp.array([0.0, 1.0, 0.0, 0.0])
-    ref = fn(convert=False)(returns.raw)(r, d)
-    assert jnp.allclose(both(returns, r, d), ref)
+    g, want = 0.0, []
+    for i in reversed(range(4)):
+        g = r[i] + 0.9 * g * (1 - d[i])
+        want.append(g)
+    assert jnp.allclose(both(returns, Step(r, d)), jnp.asarray(want[::-1]))
     assert "scan (carries g)" in "".join(expex.explain(returns).flow.values())
+
+    @fn
+    def pairs[T](steps: Batch[Step, T], w: f32[T]) -> f32[T]:
+        out = []
+        for i, (step, wi) in enumerate(zip(steps, w)):  # with zip and enumerate too
+            out.append(step.r * wi + i)
+        return jnp.asarray(out)
+
+    assert both(pairs, Step(r, d), jnp.ones(4)).tolist() == [1.0, 3.0, 5.0, 7.0]
+
+    @fn
+    def mixed(x):
+        total = 0.0
+        for t in {"a": x, "b": x}:  # a dict still iterates over its keys
+            total = total + x[0] * len(t)
+        return total
+
+    assert both(mixed, jnp.ones(3)) == 2.0
 
     @fn
     def rev[T](x: f32[T]) -> f32[T]:
@@ -649,5 +676,3 @@ def test_rows_stack_and_reversed():
         return jnp.asarray(out)
 
     assert both(rev, jnp.arange(4.0)).tolist() == [9.0, 4.0, 1.0, 0.0]
-    with pytest.raises(ValueError, match="leading axes differ"):
-        expex.rows((jnp.ones(2), jnp.ones(3)))

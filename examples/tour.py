@@ -77,7 +77,7 @@ if __name__ == "__main__":
     section("3. Plain Python control flow, staged automatically")
     step = jax.jit(jax.value_and_grad(loss))
     value, grads = step(p, xs, xs)
-    print(f"loss = {value:.4f}; the loop ran as: {rnn.flow}")
+    print(f"loss = {value:.4f}; the loop ran as: {expex.explain(rnn).flow}")
     print("traced program:", debug.profile(loss, p, xs, xs).count, "operations")
     plain = fn(convert=False)(rnn.raw)
     print("without conversion:", debug.profile(plain, p, xs).count, "operations (unrolled)")
