@@ -62,9 +62,9 @@ def test_the_reference_covers_the_search():
 
 
 def test_the_search_is_staged_as_written(compiled):
-    assert set(search.Tree.simulate.flow.values()) == {"while -> lax.while_loop"}
-    assert set(search.Tree.backward.flow.values()) == {"while -> lax.while_loop"}
-    assert set(search.search.flow.values()) == {"for -> lax.scan (carries tree)", "if -> lax.cond"}
+    assert set(expex.explain(search.Tree.simulate).flow.values()) == {"while -> lax.while_loop"}
+    assert set(expex.explain(search.Tree.backward).flow.values()) == {"while -> lax.while_loop"}
+    assert set(expex.explain(search.search).flow.values()) == {"for -> lax.scan (carries tree)", "if -> lax.cond"}
 
 
 def test_eager_and_compiled_agree():

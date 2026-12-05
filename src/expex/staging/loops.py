@@ -2,7 +2,9 @@
 
 ``for_`` runs a converted ``for`` statement; ``range_``, ``enumerate_``, ``zip_``
 and ``reversed_`` stand in for the builtins so that a loop over them can be
-staged; ``rows`` and ``stack`` are the public helpers for pytrees.
+staged; ``stack`` is the public helper for pytrees. A loop over a batched
+struct (or another pytree that Python cannot iterate) goes over its rows:
+each leaf indexed by ``[0]``, ``[1]``, ...
 """
 
 import warnings
@@ -10,6 +12,7 @@ from typing import Any, Callable
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 from jax import lax
 from jax.core import Tracer
 
@@ -41,14 +44,12 @@ class _Iter:
         xs: Any,
         make: Callable[[Any, Any], Any],
         py: Callable[[], Any],
-        chunk: int | None = None,
         layers: bool = False,
     ):
         self.n = n
         self.xs = xs
         self.make = make
         self.py = py
-        self.chunk = chunk  # run independent iterations `chunk` at a time, in sequence
         self.layers = layers  # over a list of identical items (layers), stacked
 
     def __iter__(self) -> Any:
@@ -65,8 +66,8 @@ def _as_iter(it: Any) -> _Iter | None:
         return _Iter(it.shape[0], it, lambda x, i: x, lambda: it)
     if isinstance(it, Stacked):
         return _Iter(len(it), it.array, lambda x, i: x, lambda: it)
-    if isinstance(it, rows):
-        return _Iter(len(it), it.tree, lambda x, i: x, lambda: it, it.chunk)
+    if isinstance(it, _Rows):
+        return _Iter(it.n, it.tree, lambda x, i: x, lambda: it)
     if isinstance(it, (list, tuple)) and len(it) >= 2:
         stacked = _stack_alike(it)
         if stacked is not None:  # e.g. a list of identical layers: one scan, not n copies
@@ -90,39 +91,38 @@ def _stack_alike(items: Any) -> Any:
     return jax.tree.map(lambda *xs: jnp.stack(xs), *items)
 
 
-class rows:
-    """Iterate over the leading axis of every array in a pytree at once.
+class _Rows:
+    """The rows of a batched pytree (a struct whose arrays share a leading axis): ``for t in traj``."""
 
-    ``for batch in rows(data)`` yields ``data`` with each leaf indexed by
-    ``[0]``, ``[1]``, ... Inside ``@fn`` such a loop is staged like a loop over
-    a single array.
-    """
-
-    def __init__(self, tree: Any, chunk: int | None = None):
-        # Independent iterations normally run all at once (vmap). With chunk=k
-        # they run k at a time, one chunk after another, like
-        # jax.lax.map(..., batch_size=k): bounded memory, and one slow
-        # iteration does not hold up the rest. chunk=1 is fully sequential.
-        self.chunk = chunk
-        leaves = jax.tree.leaves(tree)
-        if not leaves:
-            raise coded("EX211", ValueError("rows() needs a pytree with at least one array"))
-        sizes = {int(jnp.shape(x)[0]) for x in leaves}
-        if len(sizes) != 1:
-            raise coded("EX211", ValueError(f"rows(): leading axes differ: {sorted(sizes)}"))
-        self.tree = tree
-        self.n = sizes.pop()
+    def __init__(self, tree: Any, n: Any):
+        self.tree, self.n = tree, n
 
     def __len__(self) -> int:
-        return self.n
+        return int(self.n)
 
     def __getitem__(self, i: int) -> Any:
         if not -self.n <= i < self.n:
             raise IndexError(i)
         return jax.tree.map(lambda a: a[i], self.tree)
 
-    def __iter__(self) -> Any:
-        return (self[i] for i in range(self.n))
+
+def rows_of(it: Any) -> Any:
+    """``it``, or its rows if it is a pytree that Python cannot iterate and whose arrays share a leading axis.
+
+    Lists, tuples, dicts, arrays and anything else Python iterates keep their meaning.
+    """
+    if hasattr(type(it), "__iter__") or hasattr(type(it), "__getitem__"):
+        return it
+    leaves = jax.tree.leaves(it)
+    if not leaves or not all(isinstance(x, (jax.Array, Tracer, np.ndarray)) and x.ndim >= 1 for x in leaves):
+        return it
+    sizes = [x.shape[0] for x in leaves]
+    try:
+        if not all(n == sizes[0] for n in sizes):
+            return it
+    except Exception:  # symbolic sizes that cannot be compared
+        return it
+    return _Rows(it, sizes[0])
 
 
 def stack(seq: Any) -> Any:
@@ -139,6 +139,7 @@ def stack(seq: Any) -> Any:
 
 
 def reversed_(it: Any) -> Any:
+    it = rows_of(it)
     inner = _as_iter(it) if keys.tracing() else None
     if inner is None:
         return reversed(it)
@@ -150,7 +151,6 @@ def reversed_(it: Any) -> Any:
         jax.tree.map(lambda a: a[::-1], inner.xs),
         lambda x, i: inner.make(x, n - 1 - i),
         lambda: reversed(list(inner.py())),
-        inner.chunk,
         inner.layers,
     )
 
@@ -173,7 +173,7 @@ def range_(*args: Any) -> Any:
 
 
 def enumerate_(iterable: Any, start: int = 0) -> Any:
-    it = iterable
+    it = rows_of(iterable)
     inner = _as_iter(it) if keys.tracing() else None
     if inner is None:
         return enumerate(it, start)
@@ -182,12 +182,12 @@ def enumerate_(iterable: Any, start: int = 0) -> Any:
         inner.xs,
         lambda x, i: (_weaken(i) + start, inner.make(x, i)),
         lambda: enumerate(inner.py(), start),
-        inner.chunk,
         inner.layers,
     )
 
 
 def zip_(*its: Any, **kw: Any) -> Any:
+    its = tuple(rows_of(it) for it in its)
     inners = [_as_iter(it) for it in its] if keys.tracing() and not kw else [None]
     if not inners or any(i is None or isinstance(i.n, Tracer) for i in inners):
         return zip(*its, **kw)
@@ -219,6 +219,7 @@ def for_(
     """
     k = keys.sub()
     brk_i = names.index(brk) if brk is not None else None
+    iterable = rows_of(iterable)
     it = _as_iter(iterable) if keys.tracing() else None
     if it is not None and not isinstance(it.n, Tracer) and it.n == 0:
         return state
@@ -267,7 +268,7 @@ def _warn_unrolled(site: str, n: Any) -> None:
         why = LOG[site].removeprefix("for -> unrolled (").removesuffix(")")
         warnings.warn(
             f"the `for` loop at {site} is unrolled into {n} copies of its body: {why}. "
-            f"Tracing and compiling grow with the length (f.flow lists how each loop ran).",
+            f"Tracing and compiling grow with the length (expex.explain(f) shows how each loop ran).",
             stacklevel=2,
         )
 
@@ -348,12 +349,7 @@ def _lower_for(
     idx = jnp.arange(n)
     init = tuple(state[j] for j in carry_idx)
     final: tuple[Any, ...] = ()
-    if not carry_idx and it.chunk:
-        LOG[site] = f"for -> lax.map in chunks of {it.chunk} (iterations are independent)"
-        ys, lasts = lax.map(
-            lambda xi: step((), xi)[1], (it.xs, idx), batch_size=None if it.chunk == 1 else it.chunk
-        )
-    elif not carry_idx:
+    if not carry_idx:
         LOG[site] = "for -> vmap (iterations are independent)"
         _, (ys, lasts) = jax.vmap(lambda x, i: step((), (x, i)))(it.xs, idx)
     else:

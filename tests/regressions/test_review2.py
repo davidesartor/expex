@@ -266,4 +266,4 @@ def test_minor_findings():
         return jnp.asarray(out)
 
     assert jax.jit(chunked)(jnp.arange(4.0)).tolist() == [0.0, 2.0, 2.0, 0.0]
-    assert "lax.map in chunks of 2" in "".join(chunked.flow.values())
+    assert "lax.map in chunks of 2" in "".join(expex.explain(chunked).flow.values())

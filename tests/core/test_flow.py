@@ -39,7 +39,7 @@ def test_if_else_assignment():
     assert both(clip, 5.0, 0.0, 1.0) == 1.0
     assert both(clip, -5.0, 0.0, 1.0) == 0.0
     assert both(clip, 0.5, 0.0, 1.0) == 0.5
-    assert clip.converted and "lax.cond" in "".join(clip.flow.values())
+    assert clip.converted and "lax.cond" in "".join(expex.explain(clip).flow.values())
 
 
 def test_early_return():
@@ -82,7 +82,7 @@ def test_python_conditions_are_untouched():
 
     assert both(f, jnp.ones(2)).tolist() == [2.0, 2.0]
     assert jax.jit(lambda x: f(x, False))(jnp.ones(2)).tolist() == [1.0, 1.0]
-    assert f.flow == {}  # nothing was staged: the conditions were Python values
+    assert expex.explain(f).flow == {}  # nothing was staged: the conditions were Python values
 
 
 def test_shape_dependent_branch_is_python():
@@ -93,7 +93,7 @@ def test_shape_dependent_branch_is_python():
         return x.sum()
 
     assert both(f, jnp.ones(5)) == 2.0
-    assert f.flow == {}
+    assert expex.explain(f).flow == {}
 
 
 def test_boolean_operators_and_ternary():
@@ -244,7 +244,7 @@ def test_while():
         return steps
 
     assert both(collatz, 27) == 111
-    assert "lax.while_loop" in "".join(collatz.flow.values())
+    assert "lax.while_loop" in "".join(expex.explain(collatz).flow.values())
     assert jax.vmap(collatz)(jnp.array([27, 6, 1])).tolist() == [111, 8, 0]
 
 
@@ -288,7 +288,7 @@ def test_loops_with_break_are_staged():
         return total
 
     assert both(f, jnp.arange(5.0)) == 1.0
-    assert any("for -> lax.scan" in how for how in f.flow.values())
+    assert any("for -> lax.scan" in how for how in expex.explain(f).flow.values())
 
 
 # ----------------------------------------------------------------------- for
@@ -306,7 +306,7 @@ def test_for_over_array_becomes_scan():
 
     x = jnp.arange(50.0)
     assert jnp.allclose(both(cumsum, x), jnp.cumsum(x))
-    assert "lax.scan (carries total)" in "".join(cumsum.flow.values())
+    assert "lax.scan (carries total)" in "".join(expex.explain(cumsum).flow.values())
     # the graph does not grow with the loop length
     assert n_eqns(cumsum, x) == n_eqns(cumsum, jnp.arange(5.0)) < 10
 
@@ -321,7 +321,7 @@ def test_independent_iterations_become_vmap():
         return jnp.stack(out)
 
     assert both(squares, jnp.arange(4.0)).tolist() == [1.0, 2.0, 5.0, 10.0]
-    assert "vmap" in "".join(squares.flow.values())
+    assert "vmap" in "".join(expex.explain(squares).flow.values())
 
 
 def test_integer_accumulator_promotes():
@@ -333,7 +333,7 @@ def test_integer_accumulator_promotes():
         return s
 
     assert both(total, jnp.arange(5.0)) == 10.0
-    assert "scan" in "".join(total.flow.values())
+    assert "scan" in "".join(expex.explain(total).flow.values())
 
 
 def test_range_enumerate_zip():
@@ -353,7 +353,7 @@ def test_range_enumerate_zip():
     x, y = jnp.arange(4.0), jnp.arange(4.0) + 1
     ref = fn(convert=False)(f.raw)(x, y)
     assert jnp.allclose(both(f, x, y), ref)
-    assert sum("scan" in v for v in f.flow.values()) == 4
+    assert sum("scan" in v for v in expex.explain(f).flow.values()) == 4
 
 
 def test_traced_trip_count():
@@ -366,7 +366,7 @@ def test_traced_trip_count():
 
     assert both(power, 2.0, 5) == 32.0
     assert both(power, 2.0, 0) == 1.0
-    assert "traced number of iterations" in "".join(power.flow.values())
+    assert "traced number of iterations" in "".join(expex.explain(power).flow.values())
 
     @fn
     def tri(n: i32) -> i32:
@@ -398,7 +398,7 @@ def test_conditional_update_is_carried():
         return best
 
     assert both(argmax_val, jnp.array([1.0, 5.0, 3.0])) == 5.0
-    assert "scan (carries best)" in "".join(argmax_val.flow.values())
+    assert "scan (carries best)" in "".join(expex.explain(argmax_val).flow.values())
 
 
 def test_nested_loops():
@@ -425,7 +425,7 @@ def test_python_lists_scan_when_alike_and_unroll_otherwise():
         return x
 
     assert both(f, jnp.ones(2), [jnp.ones(2) * 2, jnp.ones(2) * 3]).tolist() == [6.0, 6.0]
-    assert "lax.scan" in "".join(f.flow.values())
+    assert "lax.scan" in "".join(expex.explain(f).flow.values())
 
     @fn
     def g(x, ws):
@@ -434,7 +434,7 @@ def test_python_lists_scan_when_alike_and_unroll_otherwise():
         return x
 
     assert both(g, jnp.float32(1.0), [jnp.ones(2), jnp.ones(3)]) == 6.0
-    assert "unrolled (iterating over a list)" in "".join(g.flow.values())
+    assert "unrolled (iterating over a list)" in "".join(expex.explain(g).flow.values())
 
 
 def test_falls_back_when_index_must_be_a_python_int():
@@ -447,7 +447,7 @@ def test_falls_back_when_index_must_be_a_python_int():
         return x
 
     assert both(f, 1.0) == 1.0
-    assert "unrolled" in "".join(f.flow.values())
+    assert "unrolled" in "".join(expex.explain(f).flow.values())
 
 
 def test_falls_back_when_shape_changes():
@@ -459,7 +459,7 @@ def test_falls_back_when_shape_changes():
         return acc
 
     assert both(f, 1.0).shape == (8,)
-    assert "unrolled" in "".join(f.flow.values())
+    assert "unrolled" in "".join(expex.explain(f).flow.values())
 
 
 def test_multiple_appends_and_tuple_items():
@@ -621,7 +621,7 @@ def test_loop_lowering_can_be_switched_off(monkeypatch):
 
     monkeypatch.setattr(expex.config, "lower_loops", False)
     assert jax.jit(total)(jnp.arange(4.0)) == 6.0
-    assert "unrolled (config.lower_loops is off)" in "".join(total.flow.values())
+    assert "unrolled (config.lower_loops is off)" in "".join(expex.explain(total).flow.values())
     assert n_eqns(total, jnp.arange(4.0)) > 4
 
 
@@ -639,7 +639,7 @@ def test_rows_stack_and_reversed():
     d = jnp.array([0.0, 1.0, 0.0, 0.0])
     ref = fn(convert=False)(returns.raw)(r, d)
     assert jnp.allclose(both(returns, r, d), ref)
-    assert "scan (carries g)" in "".join(returns.flow.values())
+    assert "scan (carries g)" in "".join(expex.explain(returns).flow.values())
 
     @fn
     def rev[T](x: f32[T]) -> f32[T]:

@@ -178,7 +178,7 @@ def test_short_list_of_layers_is_one_scan_unrolled_when_compiled():
     grad = jax.grad(lambda m, x: m(x).sum())
     text = hlo(grad, model, x)
     assert " while(" not in text and "dynamic-update-slice" not in text  # no activations stacked in a loop
-    assert "unrolled when compiled (4 identical layers)" in next(iter(Stack.__call__.flow.values()))
+    assert "unrolled when compiled (4 identical layers)" in next(iter(expex.explain(Stack.__call__).flow.values()))
 
     def plain(m, x):
         for b in m.blocks:

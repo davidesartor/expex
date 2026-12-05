@@ -7,6 +7,7 @@ import pytest
 import jax
 import jax.numpy as jnp
 
+import expex
 from expex import StageError, fn
 from expex.staging.convert import NotConverted, convert
 
@@ -400,4 +401,4 @@ def test_nested_function_parameters_do_not_block_conversion():
 
     x = jnp.arange(4.0)
     assert jnp.allclose(jax.jit(f)(x), 3 * x + 1)
-    assert "vmap" in "".join(f.flow.values())
+    assert "vmap" in "".join(expex.explain(f).flow.values())

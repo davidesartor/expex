@@ -8,6 +8,7 @@ import pytest
 import jax
 import jax.numpy as jnp
 
+import expex
 from expex import f32, fn, i32
 from expex.staging.convert import NotConverted, convert
 
@@ -225,4 +226,4 @@ def test_flow_keeps_the_entry_of_a_loop_containing_return():
         return -1.0
 
     assert jax.jit(first_above)(jnp.arange(4.0), 2.0) == 3.0
-    assert any(how.startswith("for -> lax.scan") for how in first_above.flow.values())
+    assert any(how.startswith("for -> lax.scan") for how in expex.explain(first_above).flow.values())

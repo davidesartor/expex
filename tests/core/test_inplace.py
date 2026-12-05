@@ -65,7 +65,7 @@ def test_in_place_updates_inside_staged_loops_and_branches():
         return counts
 
     assert both(hist, jnp.array([0, 1, 1, 3, 1])).tolist() == [1.0, 3.0, 0.0, 1.0]
-    assert "scan (carries counts)" in "".join(hist.flow.values())
+    assert "scan (carries counts)" in "".join(expex.explain(hist).flow.values())
 
     @fn
     def clamp_first[N](x: f32[N]) -> f32[N]:
@@ -101,7 +101,7 @@ def test_python_mutation_in_traced_control_flow_is_refused_or_unrolled():
         return seen[2]
 
     assert jax.jit(loop)(2.0) == 4.0  # the loop is unrolled, so the dict is fine
-    assert "unrolled" in "".join(loop.flow.values())
+    assert "unrolled" in "".join(expex.explain(loop).flow.values())
 
     @fn
     def branch(x):

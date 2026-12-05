@@ -150,7 +150,7 @@ def test_break_on_a_traced_condition():
     assert int(idx) == 2 and float(total) == 3.0
     idx, total = agree(first_negative, jnp.array([1.0, 2.0]))
     assert int(idx) == -1 and float(total) == 3.0
-    assert any("lax.scan" in h for h in first_negative.flow.values())
+    assert any("lax.scan" in h for h in expex.explain(first_negative).flow.values())
     out = jax.vmap(first_negative)(jnp.array([[1.0, -1.0, 5.0], [-2.0, 1.0, 1.0], [1.0, 1.0, 1.0]]))
     assert out[0].tolist() == [1, 0, -1] and out[1].tolist() == [1.0, 0.0, 3.0]
 
@@ -201,7 +201,7 @@ def test_while_true_with_traced_break():
         return steps
 
     assert agree(collatz, 27) == 111
-    assert any("lax.while_loop" in h for h in collatz.flow.values())
+    assert any("lax.while_loop" in h for h in expex.explain(collatz).flow.values())
     assert jax.vmap(collatz)(jnp.array([27, 6, 1])).tolist() == [111, 8, 0]
 
 

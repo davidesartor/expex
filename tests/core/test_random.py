@@ -127,7 +127,7 @@ def test_keys_agree_between_eager_and_staged_control_flow():
 
     staged = run(steps, jr.key(3))
     assert jnp.allclose(eager, staged, atol=1e-6)
-    assert "scan" in "".join(walk.flow.values())
+    assert "scan" in "".join(expex.explain(walk).flow.values())
     assert len(set(eager.tolist())) == 5
 
 
@@ -146,7 +146,7 @@ def test_independent_random_loop_uses_vmap_with_distinct_keys():
     staged = jax.jit(lambda x, k: _scoped(samples, k, x))(x, jr.key(1))
     assert jnp.allclose(eager, staged, atol=1e-6)
     assert len(set(staged.tolist())) == 6
-    assert "vmap" in "".join(samples.flow.values())
+    assert "vmap" in "".join(expex.explain(samples).flow.values())
 
 
 def _scoped(f, key, *args):

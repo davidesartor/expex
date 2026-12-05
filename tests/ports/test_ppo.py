@@ -48,9 +48,9 @@ def test_matches_the_original():
 def test_every_loop_was_staged_and_the_program_is_small():
     cfg = ppo.Config(num_updates=3)
     jax.jit(lambda k: ppo.train(k, cfg))(jr.key(0))
-    flow = list(ppo.train.flow.values())
+    flow = list(expex.explain(ppo.train).flow.values())
     assert len(flow) == 4 and all("lax.scan" in how for how in flow), flow
-    small = expex.debug.profile(ppo.train, cfg=cfg)  # traced with symbolic sizes: not run
+    small = expex.debug.profile(ppo.train, jr.key(0), cfg, repeat=1)
     assert small.count < 2000
 
 

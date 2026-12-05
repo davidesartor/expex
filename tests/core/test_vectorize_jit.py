@@ -217,9 +217,9 @@ def test_rows_chunk_runs_like_lax_map():
     ref = jnp.tanh(xs).sum(-1)
     assert jnp.allclose(f(xs, 1), ref)
     assert jnp.allclose(jax.jit(lambda v: f(v, 1))(xs), ref)
-    assert "lax.map in chunks of 1" in "".join(f.flow.values())
+    assert "lax.map in chunks of 1" in "".join(expex.explain(f).flow.values())
     assert jnp.allclose(jax.jit(lambda v: f(v, 3))(xs), ref, atol=1e-6)
-    assert "lax.map in chunks of 3" in "".join(f.flow.values())
+    assert "lax.map in chunks of 3" in "".join(expex.explain(f).flow.values())
 
 
 def test_lift_option_and_forward_references():

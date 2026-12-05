@@ -145,7 +145,7 @@ def test_loops_over_identical_layers_are_scanned():
         return x
 
     assert jnp.allclose(jax.jit(lambda m, x: m(x))(deep, x), unrolled(deep, x), atol=1e-5)
-    assert any("lax.scan" in how for how in Deep.__call__.flow.values())
+    assert any("lax.scan" in how for how in expex.explain(Deep.__call__).flow.values())
     staged = expex.debug.profile(lambda m, x: m(x), deep, x, repeat=1).count
     plain = expex.debug.profile(unrolled, deep, x, repeat=1).count
     assert staged * 5 < plain

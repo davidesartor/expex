@@ -352,11 +352,12 @@ def _measure(f: Any, args: tuple[Any, ...], kwargs: dict[str, Any], repeat: int)
         jax.block_until_ready(compiled(key, *args, **kwargs))
         t.append(time.perf_counter())
     g = f
-    while not hasattr(g := getattr(g, "__func__", g), "__code__") and g is not None:  # through jit, grad, @fn, ...
+    while g is not None:  # through jit, grad, @fn, methods: the user's own function
         g = unwrap(g)
         g = g.fn if isinstance(g, BoundFn) else g
-        g = g.raw if isinstance(g, Fn) else getattr(g, "__wrapped__", None)
-    code = getattr(g, "__code__", None)
+        g = g.raw if isinstance(g, Fn) else g
+        g = getattr(g, "__func__", g)
+        g, code = getattr(g, "__wrapped__", None), getattr(g, "__code__", None)
     w = _Walk((code.co_filename, code.co_qualname) if code else ("", ""), 0, False)
     w.run(traced.jaxpr, Poly.of(1), [], [])
     name = user_function(code.co_qualname).rpartition("<locals>.")[2] if code else repr(f)

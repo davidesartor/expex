@@ -31,7 +31,7 @@ CODES = {
     "EX208": "`range()` with a traced step",
     "EX209": "A Python object is updated inside traced control flow",
     "EX210": "Collected values of unknown number while proving",
-    "EX211": "`expex.rows` / `expex.stack` with nothing to stack",
+    "EX211": "`expex.stack` with nothing to stack",
     "EX212": "A variable changes shape or dtype inside a traced loop",
     "EX213": "A traced condition decides whether the function returns a value",
     "EX221": "A key is needed while tracing, with no key in scope",
@@ -73,7 +73,7 @@ CODES = {
     "EX707": "`expex.annotate` cannot use the names or the source",
     "EX708": "A diagram cannot be saved or explained",
     "EX801": "An invalid decorator option",
-    "EX802": "`@expex.random` / `@expex.vectorize` above `@jax.jit`",
+    "EX802": "`@expex.fn(random=True)` above `@jax.jit`",
     "EX803": "`expex.config` has no such setting",
     "EX804": "`eps` / `tiny` / `huge` on a non-float array",
 }

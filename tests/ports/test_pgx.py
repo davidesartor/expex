@@ -52,12 +52,12 @@ def test_the_rules_are_staged_as_written():
     for game in (connect_four.ConnectFour, othello.Othello):
         state = game.new.vectorize(jr.split(jr.PRNGKey(0), 4))
         jax.jit(lambda s, a: s.step.vectorize(a))(state, jnp.zeros(4, jnp.int32))
-    assert set(connect_four.ConnectFour.step.flow.values()) == {"if -> lax.cond"}
-    assert "while -> lax.while_loop" in connect_four.line_length.flow.values()
-    assert "if -> lax.cond" in connect_four.ConnectFour.drop.flow.values()
-    play = set(othello.Othello.play.flow.values())
+    assert set(expex.explain(connect_four.ConnectFour.step).flow.values()) == {"if -> lax.cond"}
+    assert "while -> lax.while_loop" in expex.explain(connect_four.line_length).flow.values()
+    assert "if -> lax.cond" in expex.explain(connect_four.ConnectFour.drop).flow.values()
+    play = set(expex.explain(othello.Othello.play).flow.values())
     assert "for -> lax.scan (carries flips)" in play and "if -> lax.cond" in play
-    assert set(othello.ray.flow.values()) == {"for -> lax.scan (carries line)"}
+    assert set(expex.explain(othello.ray).flow.values()) == {"for -> lax.scan (carries line)"}
 
 
 def test_eager_and_compiled_agree():

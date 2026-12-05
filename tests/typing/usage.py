@@ -131,7 +131,7 @@ attend.check().raise_if_failed()
 jax.jit(step, static_argnames=("n", "mode"))(x[0, 0], jnp.float32(0.1), 2, jr.key(0))
 lifted = expex.vectorize(attend)
 assert_type(lifted(x, x), jax.Array)
-attend.flow
+expex.explain(attend).flow
 with expex.rng(0):
     expex.key()
 
