@@ -162,7 +162,7 @@ def test_opt_out_per_function_and_globally():
         def kept[D](x: f32[D]) -> f32[D]:
             return x
 
-        @expex.vectorize
+        @fn(vectorize=True)
         def kept2[D](x: f32[D]) -> f32[D]:
             return x
 
@@ -190,8 +190,7 @@ def test_happy_path_does_not_batch(monkeypatch):
 
 
 def test_random_elements_and_calls_get_their_own_keys():
-    @expex.random
-    @fn
+    @fn(random=True)
     def noise[D](x: f32[D]) -> f32[D]:
         return x + jr.normal(expex.key(), x.shape)
 

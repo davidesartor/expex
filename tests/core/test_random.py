@@ -10,8 +10,7 @@ import expex
 from expex import Key, StageError, Static, f32, fn
 
 
-@expex.random
-@fn
+@fn(random=True)
 def noise[D](x: f32[D]) -> f32[D]:
     return x + jr.normal(expex.key(), x.shape)
 
@@ -26,8 +25,7 @@ def test_fresh_key_each_call_and_reproducible_with_seed():
 
 
 def test_several_draws_inside_one_call_differ():
-    @expex.random
-    @fn
+    @fn(random=True)
     def two() -> tuple[f32, f32]:
         return jr.normal(expex.key()), jr.normal(expex.key())
 
@@ -36,16 +34,15 @@ def test_several_draws_inside_one_call_differ():
 
 
 def test_explicit_key_scope():
-    with expex.rng(42):
+    with expex.seed(42):
         a = noise(jnp.zeros(3))
-    with expex.rng(jr.key(42)):
+    with expex.seed(jr.key(42)):
         b = noise(jnp.zeros(3))
     assert jnp.allclose(a, b)
 
 
 def test_nested_random_functions_get_distinct_keys():
-    @expex.random
-    @fn
+    @fn(random=True)
     def outer[D](x: f32[D]) -> tuple[f32[D], f32[D]]:
         return noise(x), noise(x)
 
@@ -61,19 +58,18 @@ def test_plain_jit_without_a_key_is_refused():
 def test_plain_jit_with_explicit_key_scope():
     @jax.jit
     def step(x, key):
-        with expex.rng(key):
+        with expex.seed(key):
             return noise(x)
 
     a = step(jnp.zeros(3), jr.key(0))
     b = step(jnp.zeros(3), jr.key(1))
     assert not jnp.allclose(a, b)
-    with expex.rng(jr.key(0)):
+    with expex.seed(jr.key(0)):
         assert jnp.allclose(a, noise(jnp.zeros(3)))  # same result eagerly
 
 
 def test_jax_jit_takes_the_key_as_an_argument():
-    @expex.random
-    @fn
+    @fn(random=True)
     def noise[D](x: f32[D]) -> f32[D]:
         return x + jr.normal(expex.key(), x.shape)
 
@@ -103,8 +99,7 @@ def test_random_functions_are_provable():
 
 
 def test_keys_agree_between_eager_and_staged_control_flow():
-    @expex.random
-    @fn
+    @fn(random=True)
     def walk[T](steps: f32[T]) -> f32[T]:
         pos = 0.0
         out = []
@@ -117,12 +112,12 @@ def test_keys_agree_between_eager_and_staged_control_flow():
         return jnp.asarray(out)
 
     steps = jnp.array([1.0, -1.0, 2.0, 0.5, -3.0])
-    with expex.rng(3):
+    with expex.seed(3):
         eager = walk(steps)
 
     @jax.jit
     def run(steps, key):
-        with expex.rng(key):
+        with expex.seed(key):
             return walk(steps)
 
     staged = run(steps, jr.key(3))
@@ -132,8 +127,7 @@ def test_keys_agree_between_eager_and_staged_control_flow():
 
 
 def test_independent_random_loop_uses_vmap_with_distinct_keys():
-    @expex.random
-    @fn
+    @fn(random=True)
     def samples[T](x: f32[T]) -> f32[T]:
         out = []
         for v in x:
@@ -141,7 +135,7 @@ def test_independent_random_loop_uses_vmap_with_distinct_keys():
         return jnp.asarray(out)
 
     x = jnp.zeros(6)
-    with expex.rng(1):
+    with expex.seed(1):
         eager = samples(x)
     staged = jax.jit(lambda x, k: _scoped(samples, k, x))(x, jr.key(1))
     assert jnp.allclose(eager, staged, atol=1e-6)
@@ -150,5 +144,5 @@ def test_independent_random_loop_uses_vmap_with_distinct_keys():
 
 
 def _scoped(f, key, *args):
-    with expex.rng(key):
+    with expex.seed(key):
         return f(*args)

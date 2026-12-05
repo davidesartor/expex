@@ -757,19 +757,19 @@ except expex.StageError as e:
 EX221 expex.key() needs a key, but it is being traced (jit/vmap/grad/scan) with no key in scope.
     The global key lives in Python, so inside a compiled function it would be frozen into a constant and every call would draw the same numbers.
     - pass the key to a @expex.random function:   f(x, key=key)
-    - or open a key scope inside the jitted function:   with expex.rng(key): ...
+    - or open a key scope inside the jitted function:   with expex.seed(key): ...
   see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex221
 ```
 
 **Fix.** Make the function `@expex.fn(random=True)` (or `@expex.random`) and call it with
-`key=`, or open a scope inside the traced function: `with expex.rng(key): ...`.
+`key=`, or open a scope inside the traced function: `with expex.seed(key): ...`.
 `expex.jit` handles random functions.
 
 <a id="ex222"></a>
 
 ### EX222 · The key in scope was set outside jit/vmap/grad
 
-A key scope (`with expex.rng(key):`) is open outside a `jax.jit` / `jax.vmap` /
+A key scope (`with expex.seed(key):`) is open outside a `jax.jit` / `jax.vmap` /
 `jax.grad`, and code inside the transformation draws from it: the key would be
 a constant of the compiled function.
 
@@ -779,7 +779,7 @@ def noisy(x):
     return x + jr.normal(expex.key(), x.shape)
 
 try:
-    with expex.rng(jr.key(0)):
+    with expex.seed(jr.key(0)):
         noisy(jnp.ones(3))
 except expex.StageError as e:
     print(e.code, e)
@@ -788,7 +788,7 @@ except expex.StageError as e:
 ```
 EX222 expex.key() needs a key, but the key in scope was set outside this jit/vmap/grad, so inside it would be a constant: a compiled function would draw the same numbers on every call.
     - pass the key to a @expex.random function:   f(x, key=key)
-    - or open the scope inside the transformed function:   with expex.rng(key): ...
+    - or open the scope inside the transformed function:   with expex.seed(key): ...
   see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex222
 ```
 

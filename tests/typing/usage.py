@@ -38,8 +38,7 @@ def pad[B, T](x: f32[B, T]) -> f32[B, T + 1]:  # type: ignore[valid-type]  # siz
     return jnp.pad(x, ((0, 0), (0, 1)))
 
 
-@expex.random
-@fn(examples={"n": [1, 2]})
+@fn(random=True, examples={"n": [1, 2]})
 def step[B](x: f32[B], lr: f32, n: int, key: Key, mode: str = "a") -> f32[B]:
     return x * lr * n + jr.normal(expex.key(), x.shape)
 
@@ -127,12 +126,15 @@ assert_type(Dense(w=jnp.ones((4, 3)), b=jnp.zeros(3), act=False).b, jax.Array)
 
 report = expex.prove(attend)
 assert_type(report.ok, bool)
-attend.check().raise_if_failed()
+expex.explain(attend).check.raise_if_failed()
+assert_type(expex.explain(attend).flow, dict[int, str])
 jax.jit(step, static_argnames=("n", "mode"))(x[0, 0], jnp.float32(0.1), 2, jr.key(0))
-lifted = expex.vectorize(attend)
+lifted = fn(vectorize=True)(attend)
 assert_type(lifted(x, x), jax.Array)
-expex.explain(attend).flow
-with expex.rng(0):
+compiled = fn(jit=True)(attend)
+assert_type(compiled(x, x), jax.Array)
+expex.seed(1)
+with expex.seed(0):
     expex.key()
 
 # Errors a type checker should catch:

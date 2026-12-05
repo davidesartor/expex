@@ -101,8 +101,7 @@ if __name__ == "__main__":
 
     section("5. Implicit random keys")
 
-    @expex.random
-    @fn
+    @fn(random=True)
     def dropout[D](x: f32[D], rate: float = 0.5) -> f32[D]:
         keep = jr.bernoulli(expex.key(), 1 - rate, x.shape)
         return jnp.where(keep, x / (1 - rate), 0.0)

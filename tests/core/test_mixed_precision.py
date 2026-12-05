@@ -73,8 +73,7 @@ def test_eps_follows_the_compute_dtype():
 
 
 def test_keys_ints_and_python_numbers_are_left_alone():
-    @expex.random
-    @expex.fn(compute=jnp.bfloat16)
+    @expex.fn(random=True, compute=jnp.bfloat16)
     def noisy[N](x: f32[N], scale: float, k: Key, n: i32[N]) -> f32[N]:
         seen.update(k=k.dtype, n=n.dtype, x=x.dtype)
         return x + scale * jr.normal(expex.key(), x.shape, x.dtype) + jr.normal(k, x.shape, x.dtype)

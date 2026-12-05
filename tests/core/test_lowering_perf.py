@@ -91,8 +91,7 @@ def test_one_call_with_two_extra_axes_maps_over_one():
 
 
 def test_two_extra_axes_with_a_key_per_element():
-    @expex.random
-    @fn
+    @fn(random=True)
     def noisy(x: f32[3]) -> f32[3]:
         return x + jr.normal(expex.key(), (3,))
 

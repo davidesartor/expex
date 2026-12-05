@@ -19,13 +19,12 @@ from expex.staging.convert import convert
 
 
 def scoped(f, key, *args):
-    with expex.rng(key):
+    with expex.seed(key):
         return f(*args)
 
 
 def test_keys_agree_in_ternaries_and_boolean_operators():
-    @expex.random
-    @fn
+    @fn(random=True)
     def f(x):
         a = jr.uniform(expex.key()) if x > 0 else -jr.uniform(expex.key())
         b = (x > 100) or (jr.uniform(expex.key()) > 2)
@@ -45,8 +44,7 @@ def test_while_test_and_body_draw_different_numbers():
         seen.append(v)
         return v
 
-    @expex.random
-    @fn
+    @fn(random=True)
     def f():
         n = 0
         while draw() < 2.0 and n < 3:
@@ -59,14 +57,13 @@ def test_while_test_and_body_draw_different_numbers():
     assert len(seen) == 7 and len(set(seen)) == 7
 
 
-@expex.random
-@fn
+@fn(random=True)
 def noise(x: f32) -> f32:
     return x + jr.uniform(expex.key())
 
 
 def test_vmap_with_a_shared_key_is_refused():
-    with expex.rng(0):
+    with expex.seed(0):
         assert len(set(noise.vectorize(jnp.zeros(4)).tolist())) == 4
         with pytest.raises(StageError, match="shared by the whole batch"):
             jax.vmap(noise)(jnp.zeros(4))
@@ -213,8 +210,7 @@ def test_a_variable_named_slice():
 
 
 def test_lift_maps_optional_arguments():
-    @expex.vectorize
-    @fn
+    @fn(vectorize=True)
     def f(x: f32, opt: f32 | None = None) -> f32:
         return x + (0 if opt is None else opt)
 
@@ -259,11 +255,11 @@ def test_minor_findings():
     assert dup(jnp.zeros(3), jnp.array([0, 0, 1])).tolist() == ref.tolist()
 
     @fn
-    def chunked(xs):
+    def backwards(xs):
         out = []
-        for i, x in enumerate(reversed(expex.rows(xs, chunk=2))):
+        for i, x in enumerate(reversed(xs)):
             out.append(x * i)
         return jnp.asarray(out)
 
-    assert jax.jit(chunked)(jnp.arange(4.0)).tolist() == [0.0, 2.0, 2.0, 0.0]
-    assert "lax.map in chunks of 2" in "".join(expex.explain(chunked).flow.values())
+    assert jax.jit(backwards)(jnp.arange(4.0)).tolist() == [0.0, 2.0, 2.0, 0.0]
+    assert "vmap" in "".join(expex.explain(backwards).flow.values())

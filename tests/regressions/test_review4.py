@@ -12,8 +12,7 @@ from expex import Key, f32, fn
 from expex.function import REGISTRY
 
 
-@expex.random
-@fn
+@fn(random=True)
 def noise[D](x: f32[D]) -> f32[D]:
     return x + jr.normal(expex.key(), x.shape)
 
@@ -22,31 +21,32 @@ def test_random_above_a_jax_wrapper_is_refused():
     # inside jax.jit the key would be traced once and repeat on every call
     for wrap in (jax.jit, jax.checkpoint):
         with pytest.raises(TypeError, match="must go under @jax.jit"):
-            expex.random(wrap(fn(lambda x: x)))
+            fn(random=True)(wrap(fn(lambda x: x)))
 
 
-def test_rng_scope_opened_outside_jit_is_not_frozen_into_it():
+def test_seed_scope_opened_outside_jit_is_not_frozen_into_it():
     j = jax.jit(noise)
-    with expex.rng(0), pytest.raises(expex.StageError, match="set outside this jit"):
+    with expex.seed(0), pytest.raises(expex.StageError, match="set outside this jit"):
         j(jnp.zeros(2))
 
     @jax.jit
     def inside(x, key):
-        with expex.rng(key):  # the supported pattern: the scope's key is traced
+        with expex.seed(key):  # the supported pattern: the scope's key is traced
             return noise(x)
 
     assert not jnp.allclose(inside(jnp.zeros(2), jr.key(0)), inside(jnp.zeros(2), jr.key(1)))
 
 
 def test_stacked_decorators_register_once():
-    @expex.vectorize
-    @expex.random
-    @fn
+    @fn(vectorize=True)
+    @fn(random=True)
     def stacked[D](x: f32[D]) -> f32[D]:
         return x
 
+    assert stacked.random and stacked.auto_vectorize  # the options of both
+
     @fn(prove=False)
-    @expex.vectorize
+    @fn(vectorize=True)
     def hidden[D](x: f32[D]) -> f32[D]:
         return x
 
@@ -57,8 +57,7 @@ def test_stacked_decorators_register_once():
 
 
 def test_random_function_with_its_own_key_parameter_runs_under_jit():
-    @expex.random
-    @fn
+    @fn(random=True)
     def own(x: f32[2], key: Key) -> f32[2]:
         return x + jr.normal(expex.key(), x.shape) + jr.normal(key, x.shape)
 

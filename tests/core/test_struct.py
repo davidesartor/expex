@@ -94,7 +94,7 @@ def test_methods_keep_their_own_decorators():
         def apply(self, x: f32[3]) -> f32[3]:  # type: ignore[valid-type]
             return x * self.k + self.v
 
-        @expex.vectorize
+        @fn(vectorize=True)
         def norm(self, x: f32[3]) -> f32:  # type: ignore[valid-type]
             return jnp.linalg.norm(x * self.k)
 

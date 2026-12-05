@@ -225,8 +225,7 @@ def test_rows_chunk_runs_like_lax_map():
 def test_lift_option_and_forward_references():
     from typing import NamedTuple
 
-    @expex.vectorize
-    @fn
+    @fn(vectorize=True)
     def safe_sqrt(x: f32) -> f32:
         if x > 0:
             return jnp.sqrt(x)
@@ -237,8 +236,7 @@ def test_lift_option_and_forward_references():
     g = jax.grad(lambda v: safe_sqrt(v).sum())(jnp.array([4.0, 0.0, -1.0]))
     assert g.tolist() == [0.25, 0.0, 0.0]
 
-    @expex.vectorize
-    @fn
+    @fn(vectorize=True)
     def dot[D](a: f32[D], b: f32[D]) -> f32:
         return a @ b
 
@@ -278,8 +276,7 @@ def test_methods_can_name_their_own_class():
 def test_tx_jit_reads_static_arguments_from_the_signature():
     calls = []
 
-    @expex.jit
-    @fn
+    @fn(jit=True)
     def tile[N](x: f32[N], n: int, lr: float, mode: str = "a") -> "f32[N * n]":  # quoted forward reference
         calls.append(1)
         return jnp.tile(x, n) * lr
@@ -291,7 +288,7 @@ def test_tx_jit_reads_static_arguments_from_the_signature():
     assert len(calls) == 2
     assert expex.prove(tile).ok
 
-    @expex.jit
+    @fn(jit=True)
     def scaled[N](x: f32[N], k: Static[float]) -> f32[N]:  # Static[...] forces static
         calls.append(2)
         return x * k
@@ -302,9 +299,7 @@ def test_tx_jit_reads_static_arguments_from_the_signature():
 
 
 def test_tx_jit_gives_random_functions_a_fresh_key():
-    @expex.jit
-    @expex.random
-    @fn
+    @fn(jit=True, random=True)
     def noise[D](x: f32[D]) -> f32[D]:
         return x + jr.normal(expex.key(), x.shape)
 
@@ -317,7 +312,7 @@ def test_tx_jit_on_struct_methods():
     class Lin[I, O]:
         w: f32[O, I]
 
-        @expex.jit
+        @fn(jit=True)
         def __call__(self, x: f32[I], scale: int = 1) -> f32[O]:
             return self.w @ x * scale
 

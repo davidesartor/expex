@@ -147,8 +147,7 @@ def test_bound_methods_and_random_functions(mesh):
     y = shard(model.__call__, mesh, B="data", F="model")(x)
     assert y.sharding.spec == P("data") and jnp.allclose(y, model(x), atol=1e-5)
 
-    @expex.random
-    @expex.fn
+    @expex.fn(random=True)
     def dropout[B, D](x: f32[B, D]) -> f32[B, D]:
         return jnp.where(jr.bernoulli(expex.key(), 0.5, x.shape), x, 0.0)
 

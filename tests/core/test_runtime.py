@@ -565,8 +565,7 @@ def test_hints():
 
 
 def test_info():
-    @expex.vectorize
-    @fn
+    @fn(vectorize=True)
     def pad[B, T](x: f32[B, T]) -> f32[B, T + 1]:
         return jnp.pad(x, ((0, 0), (0, 1)))
 

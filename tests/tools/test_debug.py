@@ -137,8 +137,7 @@ def test_timing():
     assert debug.profile(f).time == {}  # symbolic sizes: nothing to run
 
     @jax.jit
-    @expex.random
-    @fn
+    @fn(random=True)
     def r[D](x: f32[D]) -> f32[D]:
         return x + jr.normal(expex.key(), x.shape)
 
