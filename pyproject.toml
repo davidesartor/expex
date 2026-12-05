@@ -97,3 +97,8 @@ testpaths = ["tests"]
 [tool.pyright]
 include = ["src", "tests/typing/usage.py"]
 pythonVersion = "3.14"
+
+[[tool.mypy.overrides]]
+# optional: the PNG fallback renderer, imported only when it is installed
+module = ["matplotlib", "matplotlib.*"]
+ignore_missing_imports = true

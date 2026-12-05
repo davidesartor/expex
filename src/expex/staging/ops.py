@@ -34,7 +34,7 @@ class _Calls(threading.local):
 CALLS = _Calls()
 
 
-_LOCAL_SPECS: dict[str, Any] = {}
+_MISSING: Any = object()
 
 
 def local_(value: Any, ann: Callable[[], Any], name: str, site: str, text: str | None = None) -> Any:
@@ -42,8 +42,12 @@ def local_(value: Any, ann: Callable[[], Any], name: str, site: str, text: str |
     if not CALLS.stack:
         return value
     env, fn = CALLS.stack[-1]
-    spec = _LOCAL_SPECS.get(site, _LOCAL_SPECS)
-    if spec is _LOCAL_SPECS:
+    # cached per function, not per source line: the same file imported under two module
+    # names gives two functions whose annotations name different classes
+    cache: dict[str, Any] | None = getattr(fn, "__dict__", None)
+    specs: dict[str, Any] = cache.setdefault("_local_specs", {}) if cache is not None else {}
+    spec = specs.get(site, _MISSING)
+    if spec is _MISSING:
         from ..annotations.spec import parse
 
         try:
@@ -56,7 +60,7 @@ def local_(value: Any, ann: Callable[[], Any], name: str, site: str, text: str |
             # `h: f32[B, T + 1]`, `h: "f32[T]"`: evaluated from the text as the signature's
             # annotations are; one that cannot be checked is an error, not skipped
             spec = fn._local_spec(name, text)
-        _LOCAL_SPECS[site] = spec
+        specs[site] = spec
     if spec is None:
         return value
     env.locals[name] = spec
