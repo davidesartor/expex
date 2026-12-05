@@ -69,6 +69,10 @@ class Refused(Exception):
     """An edit that cannot be made, with the reason (shown to the user as it is)."""
 
 
+class _Unknown(Exception):
+    """Internal: a size expression with a name no size is given for (caught where it is raised)."""
+
+
 # ------------------------------------------------------------------ the file and its text
 
 
@@ -81,6 +85,14 @@ def _span(lines: list[str], node: ast.AST) -> tuple[int, int]:
             _offset(lines, node.end_lineno, node.end_col_offset))  # type: ignore[attr-defined]  # fmt: skip
 
 
+def _rewrite(path: Path, old: str, new: str) -> "_annotate.Rewrite":
+    """``old`` -> ``new`` of ``path`` as annotate's ``Rewrite``: its ``diff()``, and ``apply()``, which refuses
+    to write a file that changed since it was read."""
+    r = _annotate.Rewrite()
+    r.path, r.text, r.new, r.tool = path, old, new, "the editor"
+    return r
+
+
 def _apply(text: str, edits: list[tuple[int, int, str]]) -> str:
     for (_, b, _), (c, _, _) in itertools.pairwise(sorted(edits)):
         if c < b:
@@ -91,7 +103,8 @@ def _apply(text: str, edits: list[tuple[int, int, str]]) -> str:
 def _wrap(text: str, wraps: list[tuple[int, int, str, str]]) -> str:
     """``text`` with each ``(start, end, before, after)`` wrapped around its span; spans nest (they are ast nodes)."""
     order = sorted(range(len(wraps)), key=lambda i: (wraps[i][0], -wraps[i][1], i))
-    out, pos, stack = [], 0, []
+    out: list[str] = []
+    pos, stack = 0, list[int]()
     for i in order:
         s, e, pre, _ = wraps[i]
         while stack and wraps[stack[-1]][1] <= s:
@@ -283,7 +296,8 @@ class Graph:
 
     def _read(self) -> None:
         self.env: dict[str, frozenset[str]] = {}
-        self._region, self._stmt, self._editable, self._why = -1, None, True, ""
+        self._region, self._editable, self._why = -1, True, ""
+        self._stmt: ast.stmt | None = None
         a = self.func.args
         params = a.posonlyargs + a.args + a.kwonlyargs
         if self.self_name is not None:
@@ -372,7 +386,7 @@ class Graph:
             self._block(st.orelse)
             for k in set(then) | set(self.env):
                 self.env[k] = then.get(k, frozenset()) | self.env.get(k, frozenset())
-        else:
+        elif isinstance(st, ast.With):
             for item in st.items:
                 self.visit(item.context_expr)
             self._block(st.body)
@@ -410,12 +424,12 @@ class Graph:
         if isinstance(e, ast.Call):
             callee = self._callee(e.func)
             if callee is not None:
-                args = [(a, a.value if isinstance(a, ast.Starred) else a, f"arg{k}") for k, a in enumerate(e.args)]
-                args += [(k, k.value, k.arg or "**") for k in e.keywords]
-                prods = [(a, v, name, self.visit(v)) for a, v, name in args]
+                args: list[tuple[ast.expr, str]] = [(a.value if isinstance(a, ast.Starred) else a, f"arg{k}") for k, a in enumerate(e.args)]
+                args += [(k.value, k.arg or "**") for k in e.keywords]
+                prods = [(v, name, self.visit(v)) for v, name in args]
                 kind, field, cls, label = callee
                 n = self._node(kind, label, e, field=field, cls=cls)
-                for _, v, name, p in prods:
+                for v, name, p in prods:
                     if p:
                         self._slot(n, v, name, p)
                 return frozenset({n.id})
@@ -451,7 +465,7 @@ class Graph:
                 return frozenset({n.id})
             return value | index
         if isinstance(e, (ast.Tuple, ast.List)):
-            out = frozenset()
+            out: frozenset[str] = frozenset()
             for x in e.elts:
                 p = self.visit(x)
                 self._elt[id(x)] = p
@@ -477,14 +491,14 @@ class Graph:
                 and (label is None or n.label == label or n.label.split(" · ")[-1] == label)
                 and (kind is None or n.kind == kind)]  # fmt: skip
         if len(hits) != 1:
-            raise KeyError(f"{len(hits)} nodes match field={field} label={label} kind={kind}")
+            raise Refused(f"{len(hits)} nodes match field={field} label={label} kind={kind}")
         return hits[0]
 
     def edge(self, u: str, v: str) -> str:
         """The slot of ``v`` that takes ``u``'s value."""
         hits = [s for a, b, s in self.edges() if a == u and b == v]
         if len(hits) != 1:
-            raise KeyError(f"{len(hits)} edges from {u} to {v}")
+            raise Refused(f"{len(hits)} edges from {u} to {v}")
         return hits[0]
 
     def span(self, node: ast.AST) -> tuple[int, int]:
@@ -543,11 +557,11 @@ def _eval_dim(text: str, sizes: dict[str, int]) -> int | None:
                 return ops[type(e.op)]
             if isinstance(e.op, ast.FloorDiv) and b:
                 return a // b
-        raise KeyError(text)
+        raise _Unknown(text)
 
     try:
         return ev(tree)
-    except (KeyError, ZeroDivisionError):
+    except (_Unknown, KeyError, ZeroDivisionError):
         return None
 
 
@@ -696,7 +710,7 @@ class Version:
             self.error = f"the file does not import: {type(e).__name__}: {e}"
         ns = vars(self.module) if self.module else None
         self.graph = Graph(text, target, ns)
-        self.palette = _palette(ns, self.module.__name__) if self.module else []
+        self.palette = _palette(ns, self.module.__name__) if ns is not None and self.module else []
         self.sizes = Sizes(sizes)
         self.types_error: str | None = None
         if self.module is not None:
@@ -1133,7 +1147,7 @@ class Session:
         if key not in cache:
             try:
                 if not dataclasses.fields(e.obj):  # kept as a plain dataclass: a parent's key does not build it
-                    raise TypeError(f"{e.ref} has no fields, so nothing to build from a key.")
+                    raise Refused(f"{e.ref} has no fields, so nothing to build from a key.")
                 jax.eval_shape(lambda k: build(e.obj, k, **given), jr.key(0))
                 cache[key] = None
             except BaseException as x:
@@ -1223,7 +1237,7 @@ class Session:
         if target.kind == "call":
             f = g.fields.get(target.field or "")
             e = next((x for x in v.palette if f and x.ref == f.head), None)
-            if e is not None and len(e.inputs) == len(target.slots) == 1:
+            if f is not None and e is not None and len(e.inputs) == len(target.slots) == 1:
                 pname, spec = e.inputs[0]
                 return _fit(e.fn, pname, spec, src.type, v.sizes, self._bound(v, f, e), f"{target.field}: {f.ann}")
         takes = "the return is declared" if target.kind == "out" else f"{target.label} takes"
@@ -1253,7 +1267,7 @@ class Session:
             except Refused as r:
                 return Proposal(False, op, reason=str(r))
             p = Proposal(True, op, what=what, notes=notes, old=v.text, new=new,
-                         diff=_annotate.unified_diff(self.path, v.text, new))  # fmt: skip
+                         diff=_rewrite(self.path, v.text, new).diff())  # fmt: skip
             self._verify(v, p)
             if p.ok:
                 p.token = hashlib.sha256((v.hash + new).encode()).hexdigest()[:20]
@@ -1307,7 +1321,7 @@ class Session:
             if p is None:
                 return dict(ok=False, reason="no such proposal (it was applied, or the file changed): propose it again")
             try:
-                _annotate.write_back(self.path, p.old, p.new, "the editor")
+                _rewrite(self.path, p.old, p.new).apply()
             except RuntimeError as e:
                 self.proposals.clear()
                 return dict(ok=False, reason=str(e))
@@ -1324,8 +1338,10 @@ class Session:
             return self._insert(v, a["edge"].split(">")[0] if ">" in a["edge"] else a["source"], a["edge"].split(">")[-1], a["entry"], a.get("name"))
         if op == "rename":
             return self._rename(g, a["field"] if "field" in a else g.nodes[a["node"]].field, a["name"])
+        if op == "rewire":
+            return self._rewire(v, a["source"], a["slot"])
         n = g.nodes.get(a.get("node", ""))
-        if n is None and op != "rewire":
+        if n is None:
             raise Refused("no such block: the graph changed, reload")
         if op == "delete":
             return self._delete(v, n)
@@ -1333,8 +1349,6 @@ class Session:
             return self._swap(v, n, a["entry"])
         if op == "residual":
             return self._residual(v, n)
-        if op == "rewire":
-            return self._rewire(v, a["source"], a["slot"])
         raise Refused(f"unknown edit {op!r}")
 
     def _ref(self, v: Version, e: Entry) -> tuple[str, list[tuple[int, int, str]]]:
@@ -1615,7 +1629,7 @@ class Session:
         if isinstance(st, (ast.Assign, ast.AnnAssign)) and (st.value is src.expr) and isinstance(
             st.targets[0] if isinstance(st, ast.Assign) else st.target, ast.Name
         ):
-            name = (st.targets[0] if isinstance(st, ast.Assign) else st.target).id  # type: ignore[union-attr]
+            name = (st.targets[0] if isinstance(st, ast.Assign) else st.target).id  # type: ignore[union-attr,attr-defined]
             if not rebound(name, spos) and st is not tgt.stmt:
                 return name
             fresh = self._hoist_name(g, f"{name}_")
@@ -1743,7 +1757,7 @@ def page_html() -> str:
     nav, script = rest.split("<!--SCRIPT-->", 1)
     anchor_main, anchor_script = '<main>\n  <div id="stage"></div>', "<script>\nconst M ="
     if anchor_main not in page or anchor_script not in page or "</head>" not in page:
-        raise RuntimeError("_diagram.html changed: the editor cannot find where to attach to it")
+        raise Refused("_diagram.html changed: the editor cannot find where to attach to it")
     page = page.replace("</head>", style + "</head>", 1)
     page = page.replace(anchor_main, "<main>\n" + nav + '  <div id="stage"></div>', 1)
     boot = "<script>\nwindow.EXPEX_EDIT_M = " + "{name: '', start: '', depths: [''], svgs: {'': '<svg viewBox=\"0 0 10 10\"></svg>'}, clicks: {}, boxes: [], sources: {}, text: ''};\n</script>\n"
@@ -1761,7 +1775,7 @@ def serve(session: Session, port: int = 0, open_browser: bool = True) -> Any:
     page = page_html().encode()
 
     class Handler(http.server.BaseHTTPRequestHandler):
-        def log_message(self, *a: Any) -> None:  # quiet
+        def log_message(self, format: str, *args: Any) -> None:  # quiet
             pass
 
         def _send(self, code: int, body: bytes, kind: str = "application/json") -> None:

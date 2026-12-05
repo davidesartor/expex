@@ -182,10 +182,7 @@ def display(x: Any, *, text: Literal[False] = False) -> None: ...
 @overload
 def display(x: Any, *, text: Literal[True]) -> str: ...
 def display(x: Any, *, text: bool = False) -> str | None:
-    """Show any pytree (a model, an optimizer state, a dict of them) as a tree: sizes, shapes, statistics.
-
-    In a notebook, a collapsible table; elsewhere, printed. ``text=True`` returns the text instead.
-    """
+    """Show any pytree as a tree (a table in a notebook, else printed); ``text=True`` returns the text."""
     from .tools.display import display as show
 
     return show(x, text=text)
@@ -260,8 +257,7 @@ def _register(cls: Any, data: tuple[str, ...], meta: tuple[str, ...]) -> None:
     jax.tree_util.register_pytree_with_keys(cls, flatten_with_keys, unflatten, flatten)
 
 
-#: Static values that cannot hold a traced value.
-_ATOMS = {int, float, bool, str, type(None)}
+_ATOMS = {int, float, bool, str, type(None)}  # static values that cannot hold a traced value
 
 
 def _wrap_init(cls: Any) -> None:
@@ -482,7 +478,10 @@ def _constructor(cls: Any) -> None:
 
 def _expected(cls: Any, name: str) -> Any:
     """The class a value of field ``name`` has, if its annotation says (and it is not an array)."""
-    s = _field_spec(cls, name)
+    try:
+        s = _field_spec(cls, name)
+    except Exception:  # an annotation that does not parse: its methods say so when called
+        return None
     if isinstance(s, (SeqSpec, StructSpec, TupleSpec, DictSpec)):
         return getattr(s, "kind", None) or getattr(s, "cls", None) or (tuple if isinstance(s, TupleSpec) else dict)
     return None  # matches nothing given

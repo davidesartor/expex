@@ -331,7 +331,10 @@ print(type(net).__name__, type(tx_state[0].mu).__name__)
 ```
 
 ```
-Layer(w=True, b=False, scale=False)
+Layer
+  w: True
+  b: False
+  scale: False
 Net Net
 ```
 
@@ -351,8 +354,14 @@ print(expex.mask(ensemble, lambda path, spec: spec.ndim >= 2).layers[0])        
 ```
 
 ```
-Layer(w=True, b=True, scale=True)
-Layer(w=True, b=False, scale=False)
+Layer
+  w: True
+  b: True
+  scale: True
+Layer
+  w: True
+  b: False
+  scale: False
 ```
 
 ### Freezing part of a model

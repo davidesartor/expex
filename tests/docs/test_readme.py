@@ -100,5 +100,5 @@ def test_guide_blocks_run(tmp_path, capsys, monkeypatch):
     z = jnp.array([2.0, -1.0, 0.0])
     assert jnp.array_equal(ns["safe_log_jax"](z), ns["safe_log"](z))
     # design.md
-    assert "flops        4·D·F + 9·F + D" in out and "MLP(up=True, bias=False, down=True)" in out
+    assert "flops        4·D·F + 9·F + D" in out and "MLP\n  up: True\n  bias: False\n  down: True" in out
     assert "['f32[1024,64,8]', 'f32[8,3]']\n['f32[65536,8]', 'f32[8,3]']" in out

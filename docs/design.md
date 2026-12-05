@@ -115,7 +115,10 @@ except expex.ShapeError as e:
 
 ```
 P(None, 'model') P('model',) P('model',)
-MLP(up=True, bias=False, down=True)
+MLP
+  up: True
+  bias: False
+  down: True
 F is 64 (from F=64 passed to expex.load), but axis 1 of `up` is 32.
 ```
 
