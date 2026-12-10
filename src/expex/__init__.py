@@ -37,7 +37,8 @@ from .state import sharding
 from .state.io import load, save
 from .state.masking import mask
 from .state.sharding import shard
-from . import random  # isort: skip
+from . import random, tools, types  # isort: skip
+from .tools import debug
 
 __all__ = [
     # decorate
@@ -49,8 +50,8 @@ __all__ = [
     "random", "seed", "stack", "einsum", "rearrange", "Padded",
     # state
     "save", "load", "mask", "shard",
-    # settings
-    "consts", "sharding", "config",
-    # errors
-    "ShapeError", "StageError",
+    # tools
+    "tools", "debug", "consts", "sharding", "config",
+    # errors and types
+    "ShapeError", "StageError", "types",
 ]  # fmt: skip
