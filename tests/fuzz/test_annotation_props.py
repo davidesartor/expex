@@ -47,8 +47,7 @@ def test_an_undeclared_variadic_is_refused_at_definition():
 
 def test_a_struct_field_with_an_undefined_dtype_is_refused():
     src = (
-        "@expex.struct\n"
-        "class f[D]:\n"
+        "class f[D](expex.Struct):\n"
         "    w: f32[D, D]\n"
     )
     with pytest.raises(TypeError) as e:

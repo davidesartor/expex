@@ -35,8 +35,7 @@ from_heads = jax.nn.initializers.xavier_uniform(in_axis=(0, 1), out_axis=2)
 conv = jax.nn.initializers.lecun_normal(in_axis=(0, 1, 2), out_axis=3)
 
 
-@expex.module
-class LayerNorm[D]:
+class LayerNorm[D](expex.Module):
     scale: f32[D] = 1.0
     bias: f32[D] = 0.0
     eps: float = 1e-6
@@ -45,8 +44,7 @@ class LayerNorm[D]:
         return (x - x.mean()) * jax.lax.rsqrt(x.var() + self.eps) * self.scale + self.bias
 
 
-@expex.module
-class PatchEmbed[P, Q, C, D]:
+class PatchEmbed[P, Q, C, D](expex.Module):
     """Each P x Q patch of C channels mapped to width D (the original's strided convolution)."""
 
     kernel: f32[P, Q, C, D] = conv
@@ -60,8 +58,7 @@ class PatchEmbed[P, Q, C, D]:
         return expex.einsum(patches, self.kernel, to=(GH, GW, D)) + self.bias
 
 
-@expex.module
-class Attention[D, H, K]:
+class Attention[D, H, K](expex.Module):
     """Self-attention with H heads of size K."""
 
     wq: f32[D, H, K] = to_heads
@@ -83,8 +80,7 @@ class Attention[D, H, K]:
         return expex.einsum(out, self.wo, to=(T, D)) + self.bo
 
 
-@expex.module
-class MLP[D, F]:
+class MLP[D, F](expex.Module):
     w1: f32[D, F] = dense
     b1: f32[F] = jax.nn.initializers.normal(1e-6)
     w2: f32[F, D] = dense
@@ -94,8 +90,7 @@ class MLP[D, F]:
         return jax.nn.gelu(x @ self.w1 + self.b1) @ self.w2 + self.b2
 
 
-@expex.module
-class Block[D, H, K, F]:
+class Block[D, H, K, F](expex.Module):
     attn_norm: LayerNorm[D]
     attn: Attention[D, H, K]
     mlp_norm: LayerNorm[D]
@@ -106,8 +101,7 @@ class Block[D, H, K, F]:
         return x + self.mlp(self.mlp_norm(x))
 
 
-@expex.module
-class Encoder[D, H, K, F]:
+class Encoder[D, H, K, F](expex.Module):
     layers: list[Block[D, H, K, F]]
     norm: LayerNorm[D]
 
@@ -117,8 +111,7 @@ class Encoder[D, H, K, F]:
         return self.norm(x)
 
 
-@expex.module
-class ViT[GH, GW, P, Q, C, D, H, K, F, Classes]:
+class ViT[GH, GW, P, Q, C, D, H, K, F, Classes](expex.Module):
     """Images of GH x GW patches of P x Q pixels and C channels, width D, H heads of size K, MLP width F."""
 
     embed: PatchEmbed[P, Q, C, D]

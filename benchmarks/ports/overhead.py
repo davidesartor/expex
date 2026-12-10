@@ -49,8 +49,7 @@ def donated_step[D](state: f32[D], x: f32[D]) -> f32[D]:
     return state + x
 
 
-@expex.struct
-class Scale[D]:
+class Scale[D](expex.Struct):
     w: f32[D]
 
     @fn(jit=True)

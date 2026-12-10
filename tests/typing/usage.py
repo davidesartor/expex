@@ -78,8 +78,7 @@ class BoardBound[Rows: Literal[6], Cols: Literal[7]]:
     cells: i32[Rows, Cols]
 
 
-@expex.module
-class Dense[I, O]:
+class Dense[I, O](expex.Module):
     w: f32[I, O]
     b: f32[O]
     act: bool = True

@@ -202,7 +202,7 @@ python -m expex edit examples/transformer.py:Block
 python -m expex edit model.py:Block D=64 F=256 --no-browser   # sizes for the live checks
 ```
 
-- **The palette** lists every `@expex.struct` with a `__call__` and every
+- **The palette** lists every `expex.Struct` with a `__call__` and every
   `@expex.fn` that the file defines or imports, with its signature
   (`LayerNorm[D]: f32[D] -> f32[D]`).
 - **Edits**: drag a module onto an arrow to insert it (a new field,

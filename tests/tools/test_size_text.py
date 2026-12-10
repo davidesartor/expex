@@ -32,8 +32,7 @@ import expex
 from expex import f32
 
 
-@expex.struct
-class Heads[D]:
+class Heads[D](expex.Struct):
     scale: f32[D]
     heads: int = 4
 
@@ -42,8 +41,7 @@ class Heads[D]:
         return x * self.scale
 
 
-@expex.struct
-class Outer[D]:
+class Outer[D](expex.Struct):
     norm1: Heads[D]
 
     def __call__[T](self, x: f32[T, D]) -> f32[T, D]:

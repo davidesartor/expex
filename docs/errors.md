@@ -871,8 +871,7 @@ A module is built from a key (`Linear(key, ...)`, `expex.build`) but a size its
 annotations use is not given and cannot be found from anything else.
 
 ```python
-@expex.module
-class Linear[I, O]:
+class Linear[I, O](expex.Module):
     w: f32[I, O] = jax.nn.initializers.normal()
     b: f32[O] = 0.0
 
@@ -897,12 +896,10 @@ A field has no value: it has no default and was not passed, a list of modules
 was given no length, or a hand-written `__init__` did not set it.
 
 ```python
-@expex.module
-class Layer[D]:
+class Layer[D](expex.Module):
     w: f32[D, D] = jax.nn.initializers.normal()
 
-@expex.module
-class Tower[D]:
+class Tower[D](expex.Module):
     layers: list[Layer[D]]
 
 try:
@@ -927,8 +924,7 @@ nor a field, a field given twice, sizes passed without a key, or a key that is
 not a PRNG key.
 
 ```python
-@expex.module
-class Bias[D]:
+class Bias[D](expex.Module):
     b: f32[D] = 0.0
 
 try:
@@ -956,8 +952,7 @@ Building from a key needs every array field to have an initializer, and this one
 has none.
 
 ```python
-@expex.module
-class Embed[V, D]:
+class Embed[V, D](expex.Module):
     table: f32[V, D]
     scale: f32[D] = 1.0
 
@@ -986,8 +981,7 @@ from values, `Affine(w, b)`, a module is checked when it is passed to an
 `@expex.fn`.)
 
 ```python
-@expex.module
-class Affine[D]:
+class Affine[D](expex.Module):
     w: f32[D, D] = jax.nn.initializers.normal()
     b: f32[D] = 0.0
 
@@ -1010,8 +1004,7 @@ EX305 Affine(key, ...): `b` is f32[4], but is declared f32[D].
 
 ### EX306 · A struct or module is declared or used wrongly
 
-`@expex.struct` or `@expex.module` is used in a way it does not support: an option it does not
-take, a method under `@jax.jit` but not checked, or a class that is not a
+`expex.Struct` or `expex.Module` is used in a way it does not support: a method under `@jax.jit` but not checked, or a class that is not a
 struct given to `expex.build`.
 
 ```python
@@ -1022,11 +1015,11 @@ except TypeError as e:
 ```
 
 ```
-EX306 expex.build: 'dict' is not an @expex.module class.
+EX306 expex.build: 'dict' is not an expex.Module class.
   see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex306
 ```
 
-**Fix.** Decorate the class with `@expex.module`; put `@expex.fn` under `@jax.jit` on a
+**Fix.** Derive the class from `expex.Module`; put `@expex.fn` under `@jax.jit` on a
 method; write invariants as an `assert` at the top of a method.
 
 ## 4xx · Sizes and annotations
@@ -1373,8 +1366,7 @@ library, such as `eqx.nn.Linear`: saving would leave it out), or a class with
 no array fields at all.
 
 ```python
-@expex.struct
-class Settings:
+class Settings(expex.Struct):
     name: str = "base"
 
 try:
@@ -1401,12 +1393,10 @@ The arrays in the file do not match the fields of the class being loaded: some
 are missing, or there are extra ones (with `strict=True`, the default).
 
 ```python
-@expex.module
-class Old[D]:
+class Old[D](expex.Module):
     w: f32[D] = 0.0
 
-@expex.module
-class New[D]:
+class New[D](expex.Module):
     w: f32[D] = 0.0
     b: f32[D] = 0.0
 
@@ -1435,8 +1425,7 @@ An array read from the file does not match the annotation of its field, or the
 sizes given to `expex.load`.
 
 ```python
-@expex.module
-class Vec[D]:
+class Vec[D](expex.Module):
     w: f32[D] = 0.0
 
 expex.save(Vec(jr.key(0), D=3), "vec.npz")
@@ -1465,8 +1454,7 @@ saved from.
 `expex.load(cls, path, **sizes)` is given a size the class does not have.
 
 ```python
-@expex.module
-class Row[D]:
+class Row[D](expex.Module):
     w: f32[D] = 0.0
 
 expex.save(Row(jr.key(0), D=3), "row.npz")
@@ -1491,12 +1479,10 @@ A static field of the class is not in the file (only numbers, strings, None and
 tuples or lists of those are saved) and has no default.
 
 ```python
-@expex.module
-class Saved[D]:
+class Saved[D](expex.Module):
     w: f32[D] = 0.0
 
-@expex.module
-class Named[D]:
+class Named[D](expex.Module):
     label: str
     w: f32[D] = 0.0
 
@@ -1526,8 +1512,7 @@ A size is mapped to a mesh axis the mesh does not have.
 ```python
 mesh = jax.make_mesh((1,), ("data",))
 
-@expex.module
-class Proj[D]:
+class Proj[D](expex.Module):
     w: f32[D, D] = jax.nn.initializers.normal()
 
 try:
@@ -1554,8 +1539,7 @@ axis.
 ```python
 mesh = jax.sharding.AbstractMesh((4,), ("model",))
 
-@expex.module
-class Wide[D]:
+class Wide[D](expex.Module):
     w: f32[D, D] = jax.nn.initializers.normal()
 
 try:
@@ -1581,8 +1565,7 @@ length yet), or an annotation with a variadic shape and no value to give it a
 rank.
 
 ```python
-@expex.module
-class Blocks[D]:
+class Blocks[D](expex.Module):
     w: f32[D, D] = jax.nn.initializers.normal()
 
 try:

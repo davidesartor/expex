@@ -14,8 +14,7 @@ import expex
 from expex import Key, ShapeError, f32, i32
 
 
-@expex.module
-class Block[D]:
+class Block[D](expex.Module):
     w: f32[D, D] = jax.nn.initializers.normal(0.1)
     b: f32[D] = 0.0
     act: Callable = jax.nn.gelu
@@ -24,8 +23,7 @@ class Block[D]:
         return x + self.act(x @ self.w + self.b)
 
 
-@expex.module
-class Stack[D]:
+class Stack[D](expex.Module):
     blocks: list[Block[D]]
 
     def __call__[B](self, x: f32[B, D]) -> f32[B, D]:
@@ -34,8 +32,7 @@ class Stack[D]:
         return x
 
 
-@expex.module
-class Attention[D]:
+class Attention[D](expex.Module):
     wq: f32[D, D] = jax.nn.initializers.normal(0.1)
     heads: int = 4
 
@@ -44,27 +41,23 @@ class Attention[D]:
         return (x @ self.wq).reshape(T, self.heads, D // self.heads).transpose(1, 0, 2)
 
 
-@expex.module
-class Model[D]:
+class Model[D](expex.Module):
     attn: Attention[D]
     blocks: list[Block[D]]
     scale: f32[D] = 1.0
 
 
-@expex.module
-class State:  # a record of arrays: nothing to build
+class State(expex.Module):  # a record of arrays: nothing to build
     x: f32
     t: i32
 
 
-@expex.module
-class Seeded[D]:  # the first field is a key: a key first is its value
+class Seeded[D](expex.Module):  # the first field is a key: a key first is its value
     key: Key
     w: f32[D] = 0.0
 
 
-@expex.module
-class Custom[D]:
+class Custom[D](expex.Module):
     w: f32[D, D] = jax.nn.initializers.normal(1.0)
 
     def __init__(self, n: int):
@@ -193,8 +186,7 @@ def test_signature_shows_the_fields():
 def test_sizes_for_a_class_with_nothing_to_build():
     """One array field without a default: the sizes are still taken, and the error names the field."""
 
-    @expex.module
-    class Embed[V, D]:
+    class Embed[V, D](expex.Module):
         table: f32[V, D]
 
     with pytest.raises(TypeError, match=r"cannot build `table`: f32\[V, D\] has no initializer"):

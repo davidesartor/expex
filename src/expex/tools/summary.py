@@ -128,7 +128,7 @@ def summary(model: Any, config: Any = None, /, **sizes: int) -> Summary:
     cls = type(model)
     spec = parse_owner(cls)
     if not isinstance(spec, StructSpec):
-        raise coded("EX705", TypeError(f"expex.tools.summary: {cls.__name__} is not a @expex.struct with array fields"))
+        raise coded("EX705", TypeError(f"expex.tools.summary: {cls.__name__} is not an expex.Struct with array fields"))
     batch = _batch(spec, model, cls.__name__)
     if batch:  # a batch of models (jax.vmap of a constructor): one element is summarized
         k = len(batch)

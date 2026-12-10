@@ -22,8 +22,7 @@ import expex.random as xr
 from expex import Random, f32, fn
 
 
-@expex.module
-class Dense[I, O]:
+class Dense[I, O](expex.Module):
     kernel: f32[I, O] = jax.nn.initializers.glorot_uniform()
     bias: f32[O] = 0.0
 
@@ -147,8 +146,7 @@ def test_plain_vmap_outside_expex_keeps_jax_rule():
 # --------------------------------------- a mapped call inside a mapped call
 
 
-@expex.module
-class Layer[I, O]:
+class Layer[I, O](expex.Module):
     kernel: f32[I + 4, O] = jax.nn.initializers.glorot_uniform()
     bias: f32[O] = jax.nn.initializers.normal(1.0)
 
@@ -241,8 +239,7 @@ def test_calls_without_weights_and_other_traces_stay_nested():
 
 
 def test_per_ray_arguments_bigger_than_a_point_are_not_copied_to_every_point():
-    @expex.module
-    class Big:
+    class Big(expex.Module):
         w: f32[12, 16] = jax.nn.initializers.normal(1.0)
 
         def __call__(self, x: f32[12], table: f32[64]) -> f32[16]:
@@ -261,16 +258,14 @@ def test_per_ray_arguments_bigger_than_a_point_are_not_copied_to_every_point():
 # ------------------------------------------------- loops over identical layers
 
 
-@expex.module
-class Block[W]:
+class Block[W](expex.Module):
     w: f32[W, W] = jax.nn.initializers.normal(0.3)
 
     def __call__(self, x: f32[W]) -> f32[W]:
         return x + jnp.tanh(x @ self.w)
 
 
-@expex.module
-class Stack[W]:
+class Stack[W](expex.Module):
     blocks: list[Block[W]]
 
     def __call__(self, x: f32[W]) -> f32[W]:

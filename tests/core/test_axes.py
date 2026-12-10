@@ -63,8 +63,7 @@ def test_keywords_tuples_transpose_and_dim_classes():
 
 
 def test_struct_dimensions_and_variadics():
-    @expex.module
-    class Pool[D]:
+    class Pool[D](expex.Module):
         w: f32[D]
 
         def __call__[T](self, x: f32[T, D]) -> f32[T]:
@@ -167,8 +166,7 @@ def test_sizes_defined_in_the_body():
     with pytest.raises(ShapeError):
         wrong(x, 2)
 
-    @expex.struct
-    class Att[D]:
+    class Att[D](expex.Struct):
         w: f32[D, D]
         heads: int = 2
 
@@ -295,8 +293,7 @@ def test_rearrange_product_axes():
         no_size(x)
 
 
-@expex.module
-class Heads[D, H, K]:
+class Heads[D, H, K](expex.Module):
     wq: f32[D, H, K]
 
     def __call__[T](self, x: f32[T, D]) -> f32[H, T, K]:

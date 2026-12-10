@@ -26,8 +26,7 @@ from expex import Int, f32, fn
 normal = jax.nn.initializers.normal(0.02)
 
 
-@expex.module
-class RMSNorm[D]:
+class RMSNorm[D](expex.Module):
     weight: f32[D] = 1.0
     eps: float = 1e-6
 
@@ -45,8 +44,7 @@ def rope[T, K](x: f32[T, K], at: Int[T]) -> f32[T, K]:
     return x * jnp.cos(angle) + rotated * jnp.sin(angle)
 
 
-@expex.struct
-class Cache[G, S, K]:
+class Cache[G, S, K](expex.Struct):
     """Keys and values for S positions, per key/value head."""
 
     k: f32[G, S, K]
@@ -61,8 +59,7 @@ class Cache[G, S, K]:
         )
 
 
-@expex.module
-class Attention[D, G, R, K]:
+class Attention[D, G, R, K](expex.Module):
     """Grouped-query attention: G groups of R query heads, each group sharing one key/value head."""
 
     wq: f32[D, G, R, K] = normal
@@ -83,8 +80,7 @@ class Attention[D, G, R, K]:
         return expex.einsum(out, self.wo, to=(T, D)), cache
 
 
-@expex.module
-class MLP[D, F]:
+class MLP[D, F](expex.Module):
     """SwiGLU."""
 
     gate: f32[D, F] = normal
@@ -95,8 +91,7 @@ class MLP[D, F]:
         return (jax.nn.silu(x @ self.gate) * (x @ self.up)) @ self.down
 
 
-@expex.module
-class Block[D, F, G, R, K]:
+class Block[D, F, G, R, K](expex.Module):
     attn_norm: RMSNorm[D]
     attn: Attention[D, G, R, K]
     mlp_norm: RMSNorm[D]
@@ -109,8 +104,7 @@ class Block[D, F, G, R, K]:
         return x + self.mlp(self.mlp_norm(x)), cache
 
 
-@expex.module
-class Llama[V, D, F, G, R, K]:
+class Llama[V, D, F, G, R, K](expex.Module):
     """A language model: vocabulary V, width D, MLP width F, G key/value heads each shared by R query heads."""
 
     embed: f32[V, D] = normal

@@ -114,20 +114,27 @@ class _Self:
 
 
 def caller_locals() -> dict[str, Any]:
-    """The local variables where a decorator is being applied (outside expex)."""
+    """The local variables where a function or class is being defined (outside expex)."""
     import sys
 
-    f = sys._getframe(1)
-    while f is not None and f.f_globals.get("__name__", "").split(".")[0] == "expex":
-        f = f.f_back  # type: ignore[assignment]
+    def outside(f: Any) -> Any:
+        """``f``, or the first frame out of it that is not expex's."""
+        while f is not None and f.f_globals.get("__name__", "").split(".")[0] == "expex":
+            f = f.f_back
+        return f
+
+    f = outside(sys._getframe(1))
     out: dict[str, Any] = {}
-    for _ in range(2):
-        if f is None or f.f_code.co_name == "<module>":
-            break
+    class_bodies = 0
+    while f is not None and f.f_code.co_name != "<module>":
         out = {**f.f_locals, **out}
-        if "__qualname__" not in f.f_locals:  # not a class body: done
+        type_params = f.f_code.co_name.startswith("<generic parameters of ")  # of a class: its sizes
+        if not type_params and "__qualname__" not in f.f_locals:  # a function: done
             break
-        f = f.f_back  # type: ignore[assignment]
+        class_bodies += not type_params
+        if class_bodies == 2:
+            break
+        f = outside(f.f_back)
     return out
 
 

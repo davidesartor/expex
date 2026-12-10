@@ -148,5 +148,5 @@ def test_not_a_struct():
     def f[N](x: f32[N]) -> f32[N]:
         return x
 
-    with pytest.raises(TypeError, match="not an @expex.struct"):
+    with pytest.raises(TypeError, match="not an expex.Struct"):
         expex.tools.inspect(f)

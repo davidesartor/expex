@@ -164,8 +164,7 @@ def test_fn_options():
 
 
 def test_options_on_struct_methods():
-    @expex.module
-    class Lin[I, O]:
+    class Lin[I, O](expex.Module):
         w: f32[O, I]
 
         @fn(jit=True, vectorize=True)
@@ -292,8 +291,7 @@ def test_tx_jit_gives_random_functions_a_fresh_key():
 
 
 def test_tx_jit_on_struct_methods():
-    @expex.module
-    class Lin[I, O]:
+    class Lin[I, O](expex.Module):
         w: f32[O, I]
 
         @expex.fn(jit=True)
@@ -329,8 +327,7 @@ def double[N](x: f32[N]) -> f32[N]:
     return 2 * x
 
 
-@expex.struct
-class Scale[D]:
+class Scale[D](expex.Struct):
     w: f32[D]
 
     @fn(jit=True)

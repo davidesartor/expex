@@ -1,4 +1,4 @@
-"""@expex.struct: typed, immutable modules that JAX can trace."""
+"""expex.Struct: typed, immutable modules that JAX can trace."""
 
 import collections.abc
 import dataclasses
@@ -15,8 +15,7 @@ from expex import ShapeError, StageError, f32, fn
 from expex.core.staging.convert import convert
 
 
-@expex.module
-class Linear[I, O]:
+class Linear[I, O](expex.Module):
     w: f32[O, I]
     b: f32[O]
     act: Callable = jnp.tanh
@@ -33,8 +32,7 @@ class Linear[I, O]:
         return Linear(jr.normal(key, (o, i)), jnp.zeros(o))
 
 
-@expex.module
-class MLP[I, H, O]:
+class MLP[I, H, O](expex.Module):
     layers: tuple[Linear[I, H], Linear[H, O]]
     depth: int = 2
 
@@ -87,8 +85,7 @@ def test_nested_structs_and_proofs():
 
 
 def test_methods_keep_their_own_decorators():
-    @expex.struct
-    class Scaled:
+    class Scaled(expex.Struct):
         k: float
         v: f32[3]  # type: ignore[valid-type]
 
@@ -111,15 +108,13 @@ def test_methods_keep_their_own_decorators():
 
     with pytest.raises(TypeError, match="Put @expex.fn under @jax.jit"):
 
-        @expex.struct
-        class Bare:
+        class Bare(expex.Struct):
             @jax.jit
             def f(self, x):
                 return x
 
 
-@expex.module
-class Block[D]:
+class Block[D](expex.Module):
     w: f32[D, D]
     b: f32[D]
 
@@ -127,8 +122,7 @@ class Block[D]:
         return x + jnp.tanh(self.w @ x + self.b)
 
 
-@expex.module
-class Deep[D]:
+class Deep[D](expex.Module):
     blocks: list[Block[D]]
 
     def __call__(self, x: f32[D]) -> f32[D]:
@@ -165,8 +159,7 @@ def test_lists_of_different_layers_still_unroll():
     assert jax.jit(lambda m, x: m(x))(mlp, jnp.ones((4, 3))).shape == (4, 2)
 
 
-@expex.module
-class Heads[D]:
+class Heads[D](expex.Module):
     w: f32[D, D]
     heads: int = 2
 
@@ -180,8 +173,7 @@ class Heads[D]:
         return self.w @ x
 
 
-@expex.module
-class UsesHeads[D]:
+class UsesHeads[D](expex.Module):
     inner: Heads[D]
 
     def __call__[T](self, x: f32[T, D]) -> f32[T, D]:
@@ -209,8 +201,7 @@ def test_module_vectorize():
     assert jnp.allclose(m.vectorize(jnp.ones((5, 4))), 2.0)
 
 
-@expex.module
-class Attn[D]:
+class Attn[D](expex.Module):
     wq: f32[D, D]
     wo: f32[D, D]
     heads: int = 2
@@ -244,8 +235,7 @@ def test_custom_init():
         Attn(jr.key(0), 5)
     assert jax.tree_util.keystr(jax.tree_util.tree_flatten_with_path(a)[0][0][0]) == ".wq"
 
-    @expex.struct
-    class Incomplete:
+    class Incomplete(expex.Struct):
         w: f32[2]  # type: ignore[valid-type]
 
         def __init__(self):
@@ -256,8 +246,7 @@ def test_custom_init():
 
 
 def test_an_int_field_annotated_with_a_size_is_that_size():
-    @expex.module
-    class Attention[H, K]:
+    class Attention[H, K](expex.Module):
         wq: f32[H * K, H * K] = 0.0
         heads: H = 2
 
@@ -273,8 +262,7 @@ def test_an_int_field_annotated_with_a_size_is_that_size():
 
 
 def test_a_field_size_and_an_assert_give_the_remaining_size():
-    @expex.module
-    class Attention[D, H, K]:
+    class Attention[D, H, K](expex.Module):
         wq: f32[D, D] = 0.0
         heads: H = 2
 
@@ -292,13 +280,11 @@ def test_a_field_size_and_an_assert_give_the_remaining_size():
 
 
 def test_assigning_into_a_model_inside_fn_gives_a_new_model():
-    @expex.module
-    class Layer[D]:
+    class Layer[D](expex.Module):
         w: f32[D, D] = jax.nn.initializers.normal(1.0)
         b: f32[D] = 0.0
 
-    @expex.module
-    class Net[D]:
+    class Net[D](expex.Module):
         layers: list[Layer[D]]
         scale: f32 = 1.0
 
@@ -328,16 +314,14 @@ def test_assigning_into_a_model_inside_fn_gives_a_new_model():
 
 
 def test_a_struct_is_a_record_and_a_module_adds_construction():
-    @expex.struct
-    class State[D]:
+    class State[D](expex.Struct):
         h: f32[D]
         steps: int = 0
 
         def advance(self, x: f32[D]) -> f32[D]:
             return self.h + x
 
-    @expex.module
-    class Cell[D]:
+    class Cell[D](expex.Module):
         w: f32[D, D] = jax.nn.initializers.normal(1.0)
 
         def __call__(self, state: State[D]) -> State[D]:
@@ -356,8 +340,7 @@ def test_a_struct_is_a_record_and_a_module_adds_construction():
 
 
 def test_assigning_into_self_returns_the_new_module():
-    @expex.module
-    class Cell[D]:
+    class Cell[D](expex.Module):
         w: f32[D, D] = jax.nn.initializers.normal(1.0)
         h: f32[D] = 0.0
 
@@ -404,8 +387,7 @@ def test_assigning_into_self_returns_the_new_module():
 
 
 def test_calling_a_stateful_module_rebinds_it():
-    @expex.module
-    class Cell[D]:
+    class Cell[D](expex.Module):
         w: f32[D, D] = jax.nn.initializers.normal(1.0)
         h: f32[D] = 0.0
 
@@ -416,8 +398,7 @@ def test_calling_a_stateful_module_rebinds_it():
         def reset(self):
             self.h = jnp.zeros_like(self.h)
 
-    @expex.module
-    class Net[D]:
+    class Net[D](expex.Module):
         cell: Cell[D]
 
         def __call__(self, x: f32[D]) -> f32[D]:
@@ -458,8 +439,7 @@ def test_calling_a_stateful_module_rebinds_it():
 
 
 def test_a_method_named_like_a_container_method_rebinds_its_struct():
-    @expex.module
-    class Stats[D]:
+    class Stats[D](expex.Module):
         mean: f32[D] = 0.0
         n: f32 = 0.0
 
@@ -487,8 +467,7 @@ def test_a_method_named_like_a_container_method_rebinds_its_struct():
 
 
 def test_a_dropped_module_update_is_an_error():
-    @expex.module
-    class Cell[D]:
+    class Cell[D](expex.Module):
         h: f32[D] = 0.0
 
         def __call__(self, x: f32[D]) -> f32[D]:
@@ -516,14 +495,12 @@ def test_a_dropped_module_update_is_an_error():
 
 
 def test_struct_subclasses_keep_their_fields_and_vectorize():
-    @expex.module
-    class Base[D]:
+    class Base[D](expex.Module):
         w: f32[D]
 
         def __call__(self, x: f32[D]) -> f32[D]:
             return x * self.w
 
-    @expex.struct
     class Child(Base):
         b: f32[3]  # type: ignore[valid-type]
 
@@ -533,8 +510,7 @@ def test_struct_subclasses_keep_their_fields_and_vectorize():
 
 
 def test_string_sizes_in_struct_fields_are_reported():
-    @expex.module
-    class Q[D]:
+    class Q[D](expex.Module):
         w: f32[D]
         v: f32["D"]  # type: ignore  # noqa: F821
 
@@ -546,8 +522,7 @@ def test_string_sizes_in_struct_fields_are_reported():
 
 
 def test_traced_values_in_static_fields_are_refused():
-    @expex.struct
-    class M[D]:
+    class M[D](expex.Struct):
         w: f32[D]
         k: int
 
@@ -555,8 +530,7 @@ def test_traced_values_in_static_fields_are_refused():
         jax.jit(lambda k: M(jnp.ones(3), k))(2)
 
 
-@expex.struct
-class Node[D]:
+class Node[D](expex.Struct):
     w: f32[D]
 
     def grow[T](self, x: f32[T, D]) -> Node[D]:  # the class itself, in its own method
@@ -572,8 +546,7 @@ def test_a_method_naming_its_own_class_keeps_its_annotations():
     assert expex.tools.prove(Node.grow).status == "proved"
 
 
-@expex.struct
-class Act[D]:
+class Act[D](expex.Struct):
     w: f32[D]
     act: collections.abc.Callable = jax.nn.relu  # collections.abc.Callable, unsubscripted
 

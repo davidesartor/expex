@@ -137,8 +137,7 @@ def test_mamba():
     assert s.total.flops_value == expex.tools.cost(model.__call__, T=24).flops.value
 
 
-@expex.module
-class Linear[I, O]:
+class Linear[I, O](expex.Module):
     w: f32[I, O] = jax.nn.initializers.normal()
     b: f32[O] = 0.0
 
@@ -146,8 +145,7 @@ class Linear[I, O]:
         return x @ self.w + self.b
 
 
-@expex.module
-class Net[D, F]:
+class Net[D, F](expex.Module):
     up: Linear[D, F]
     down: Linear[F, D]
     gains: list[f32[D]]
@@ -194,8 +192,7 @@ def test_html(tf_summary, tmp_path):
     assert text.startswith("<!doctype html>") and "<title>Transformer summary</title>" in text
 
 
-@expex.module
-class _Block[D]:
+class _Block[D](expex.Module):
     w: f32[D, D] = jax.nn.initializers.normal(0.1)
     b: f32[D] = 0.0
 
@@ -218,16 +215,14 @@ def test_a_batch_of_models():
     assert e.value.code == "EX101" and "declared  _Block.b: f32[D]" in str(e.value)
 
 
-@expex.module
-class Attend[D]:
+class Attend[D](expex.Module):
     w: f32[D, D]
 
     def __call__[T, S](self, x: f32[T, D], memory: f32[S, D]) -> f32[T, D]:
         return jax.nn.softmax((x @ self.w) @ memory.T, axis=-1) @ memory
 
 
-@expex.module
-class AttendNet[D]:
+class AttendNet[D](expex.Module):
     attn: Attend[D]
 
     def __call__[T](self, x: f32[T, D]) -> f32[T, D]:
@@ -241,8 +236,7 @@ def test_summary_binds_sizes_from_the_call():
     assert not any("no FLOP count" in n for n in s.notes)
 
 
-@expex.module
-class Cat[W, V]:
+class Cat[W, V](expex.Module):
     w: f32[W + V, W]  # V appears only inside a sum
 
     def __call__(self, x: f32[W], v: f32[V]) -> f32[W]:
@@ -252,8 +246,7 @@ class Cat[W, V]:
         return x @ self.w[:W]
 
 
-@expex.module
-class Outer[W, V]:
+class Outer[W, V](expex.Module):
     cat: Cat[W, V]
 
     def __call__(self, x: f32[W]) -> f32[W]:

@@ -210,8 +210,7 @@ d = expex.tools.diagram.timed(model.__call__, jnp.ones((256, 16)))  # runs it, u
 print(d.text)
 d.save("stack_timed.svg")                        # each box coloured by its share of the time
 
-@expex.module
-class Probe[D]:
+class Probe[D](expex.Module):
     stack: Stack[D]
     w: f32[D] = 1.0
 

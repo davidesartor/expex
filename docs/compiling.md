@@ -124,8 +124,7 @@ float dtype than the one its arrays are stored in:
 ```python
 import re
 
-@expex.module(compute_dtype=jnp.bfloat16)
-class Stack16(Stack):          # the same model and annotations, computing in bfloat16
+class Stack16(Stack, compute_dtype=jnp.bfloat16):  # the same model and annotations, computing in bfloat16
     pass
 
 model16 = Stack16(jr.key(0), D=16, blocks=4)
@@ -160,10 +159,10 @@ float32
   in bf16; there, an annotation that declares a float dtype accepts the
   compute dtype too, so `Block.__call__(x: f32[B, D])` takes them unchanged.
 - The setting comes from, innermost first: the function
-  (`@expex.fn(compute_dtype=...)`), its module (`@expex.module(compute_dtype=...)`, for the
+  (`@expex.fn(compute_dtype=...)`), its module (`class M(expex.Module, compute_dtype=...)`, for the
   methods it defines or, on a subclass, inherits), the body it is called from,
   and `expex.config.compute_dtype` (or `EXPEX_COMPUTE_DTYPE=bfloat16`). A setting of its
-  own wins: a `@expex.module(compute_dtype=jnp.float32)` layer norm inside a bf16
+  own wins: a layer norm declared with `compute_dtype=jnp.float32` inside a bf16
   model computes in f32, and its results come back in bf16 for the caller.
 - It composes with `jit`, `vectorize` and automatic batching, `remat` and
   `jax.grad`: the casts are ordinary JAX operations, so the gradients of f32

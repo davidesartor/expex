@@ -452,8 +452,7 @@ def test_sizes_passed_on_as_values_are_proved():
     assert expex.tools.prove(padded).status == "proved", str(expex.tools.prove(padded))
 
 
-@expex.struct
-class Out[A]:
+class Out[A](expex.Struct):
     logits: f32[A]
     value: f32
 
@@ -538,13 +537,11 @@ def test_the_prover_skips_static_values_the_asserts_rule_out():
     assert report.cases == 3
 
 
-@expex.struct
-class Lin[I, O]:
+class Lin[I, O](expex.Struct):
     w: f32[I, O]
 
 
-@expex.module
-class Encoded[P, W]:
+class Encoded[P, W](expex.Module):
     first: Lin[P, W]
     skip: Lin[W + P, W]
     deg: int = 2
@@ -563,8 +560,7 @@ def test_a_size_an_assert_fixes_from_static_fields_is_proved():
     assert report.status == "proved", str(report)
 
 
-@expex.module
-class Viewed[W, V]:
+class Viewed[W, V](expex.Module):
     w: f32[W, W]
     condition: Lin[W + V, W]  # V only in a sum
     deg: int = 2

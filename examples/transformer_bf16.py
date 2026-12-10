@@ -2,7 +2,7 @@
 
     python examples/transformer_bf16.py
 
-`@expex.module(compute_dtype=jnp.bfloat16)` on a subclass makes every method of the
+`compute_dtype=jnp.bfloat16` on a subclass makes every method of the
 model compute in bf16: the parameters (f32, as annotated) and the other float
 inputs are cast to bf16 when a call starts, the modules it calls (blocks,
 attention, MLP) compute in bf16 too, and the loss comes back as the f32 its
@@ -21,8 +21,7 @@ import expex
 from transformer import Transformer
 
 
-@expex.module(compute_dtype=jnp.bfloat16)
-class Transformer16(Transformer):
+class Transformer16(Transformer, compute_dtype=jnp.bfloat16):
     """The same model and annotations; only the dtype of the arithmetic changes."""
 
 

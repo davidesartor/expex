@@ -4,7 +4,7 @@ The original is written with nested `jax.lax.scan`s over closures and
 `jax.vmap` with hand-written `in_axes`. This port keeps the algorithm, the
 random-number stream and the arithmetic identical, but writes it as:
 
-* modules (`@expex.module`) with shapes in their signatures, written for one
+* modules (`expex.Module`) with shapes in their signatures, written for one
   environment or one example, and called on batches, which they map over;
 * plain Python `for` loops and `if` statements, staged by `@fn`.
 
@@ -61,8 +61,7 @@ type Obs = Literal[4]
 type Actions = Literal[2]
 
 
-@expex.struct
-class Cart:
+class Cart(expex.Struct):
     x: f32
     x_dot: f32
     theta: f32
@@ -99,16 +98,14 @@ class Cart:
         )
 
 
-@expex.struct
-class Info:
+class Info(expex.Struct):
     returned_return: f32
     returned_length: i32
     timestep: i32
     returned_episode: Bool
 
 
-@expex.struct
-class Env:
+class Env(expex.Struct):
     """A cart plus the episode statistics that PureJaxRL's LogWrapper keeps."""
 
     cart: Cart
@@ -142,8 +139,7 @@ class Env:
         return cart.observe(), env, jnp.float32(reward), done, info
 
 
-@expex.module
-class Layer[I, O]:
+class Layer[I, O](expex.Module):
     w: f32[I, O]
     b: f32[O]
 
@@ -155,8 +151,7 @@ class Layer[I, O]:
         return x @ self.w + self.b
 
 
-@expex.module
-class MLP[I, H, O]:
+class MLP[I, H, O](expex.Module):
     layers: tuple[Layer[I, H], Layer[H, H], Layer[H, O]]
 
     def __init__(self, key: Key, i: int, hidden: int, o: int, out_scale: float):
@@ -169,8 +164,7 @@ class MLP[I, H, O]:
         return c(jnp.tanh(b(h)))
 
 
-@expex.struct
-class Transition:
+class Transition(expex.Struct):
     done: Bool
     action: i32
     value: f32
@@ -180,8 +174,7 @@ class Transition:
     info: Info
 
 
-@expex.module
-class Net[H]:
+class Net[H](expex.Module):
     actor: MLP[Obs, H, Actions]
     critic: MLP[Obs, H, Literal[1]]
 

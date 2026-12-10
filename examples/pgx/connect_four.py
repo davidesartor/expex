@@ -6,7 +6,7 @@ import time, and the environment API (`core.Env.step`) is three `lax.cond`s
 over lambdas, with `lax.select` for the rest. This port keeps the
 observations, rewards, legal-action masks and the random draw of the first
 player identical (checked in compare.py), and writes one game as one
-`@expex.struct`, with plain Python:
+`expex.Struct`, with plain Python:
 
 * the board is `i32[Rows, Cols]`, and a move is `board[row, col] = self.color`;
 * a win is counted by walking from the new stone with a `while` loop;
@@ -38,8 +38,7 @@ EMPTY = -1
 DIRECTIONS = ((1, 0), (0, 1), (1, 1), (1, -1))
 
 
-@expex.struct
-class ConnectFour:
+class ConnectFour(expex.Struct):
     current_player: i32
     observation: Bool[Rows, Cols, Players]
     rewards: f32[Players]

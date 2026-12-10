@@ -1,4 +1,4 @@
-"""Mixed precision: ``@expex.fn(compute_dtype=jnp.bfloat16)``, ``@expex.struct(compute_dtype=...)``, ``expex.config.compute_dtype``."""
+"""Mixed precision: ``@expex.fn(compute_dtype=jnp.bfloat16)``, ``class M(expex.Module, compute_dtype=...)``, ``expex.config.compute_dtype``."""
 
 import re
 import timeit
@@ -101,8 +101,7 @@ def test_results_without_a_declared_dtype():
 # ------------------------------------------------------------------ structs
 
 
-@expex.module
-class Norm[D]:
+class Norm[D](expex.Module):
     scale: f32[D] = 1.0
 
     def __call__(self, x: f32[D]) -> f32[D]:
@@ -110,8 +109,7 @@ class Norm[D]:
         return x / jnp.sqrt((x * x).mean() + expex.consts.eps) * self.scale
 
 
-@expex.module
-class Dense[D]:
+class Dense[D](expex.Module):
     w: f32[D, D] = jax.nn.initializers.normal(0.3)
     norm: Norm[D]
 
@@ -120,8 +118,7 @@ class Dense[D]:
         return self.norm(x @ self.w)  # Norm per row: mapped over T
 
 
-@expex.module(compute_dtype=jnp.bfloat16)
-class Net[D]:
+class Net[D](expex.Module, compute_dtype=jnp.bfloat16):
     layers: list[Dense[D]]
     head: f32[D] = jax.nn.initializers.normal(1.0)
 
@@ -134,8 +131,7 @@ class Net[D]:
         return self(x) @ self.head
 
 
-@expex.module(compute_dtype=jnp.float32)
-class Norm32[D]:  # a struct of its own setting, inside a bf16 model
+class Norm32[D](expex.Module, compute_dtype=jnp.float32):  # a struct of its own setting, inside a bf16 model
     scale: f32[D] = 1.0
 
     def __call__(self, x: f32[D]) -> f32[D]:
@@ -143,8 +139,7 @@ class Norm32[D]:  # a struct of its own setting, inside a bf16 model
         return x / jnp.sqrt((x * x).mean() + expex.consts.eps) * self.scale
 
 
-@expex.module(compute_dtype=jnp.bfloat16)
-class Mixed[D]:
+class Mixed[D](expex.Module, compute_dtype=jnp.bfloat16):
     w: f32[D, D] = jax.nn.initializers.normal(0.3)
     norm: Norm32[D]
 
@@ -181,8 +176,7 @@ def test_inner_settings_win():
 
 
 def test_a_subclass_with_a_setting():
-    @expex.module(compute_dtype=jnp.bfloat16)
-    class Dense16(Dense):
+    class Dense16(Dense, compute_dtype=jnp.bfloat16):
         pass
 
     d = Dense16(jr.key(0), D=4)
@@ -202,8 +196,7 @@ def test_gradients_come_back_in_f32():
 # ------------------------------------------------------------------ globally
 
 
-@expex.module
-class Plain[D]:
+class Plain[D](expex.Module):
     w: f32[D, D] = jax.nn.initializers.normal(0.3)
 
     def __call__(self, x: f32[D]) -> f32[D]:
@@ -225,8 +218,7 @@ def test_bad_settings():
         expex.fn(compute_dtype=jnp.int32)(lambda x: x)
     with pytest.raises(TypeError, match="float dtype"):
 
-        @expex.module(compute_dtype="nope")
-        class Bad:
+        class Bad(expex.Module, compute_dtype="nope"):
             w: f32[3]
 
 
@@ -240,8 +232,7 @@ def test_the_transformer_in_bf16(monkeypatch):
     monkeypatch.syspath_prepend(str(pathlib.Path(__file__).parents[2] / "examples"))
     import transformer as T
 
-    @expex.module(compute_dtype=jnp.bfloat16)
-    class Transformer16(T.Transformer):
+    class Transformer16(T.Transformer, compute_dtype=jnp.bfloat16):
         pass
 
     cfg = dict(Vocab=50, D=32, F=64, blocks=2, heads=4)

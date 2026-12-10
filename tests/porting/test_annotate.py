@@ -219,8 +219,7 @@ def test_vary_checks_derived_sizes(plain):
 def test_params_dict_suggests_a_struct(plain):
     a = expex.tools.annotate(plain.layer, {"w": z((4, 4)), "b": z(4)}, z((2, 4)))
     assert str(a).startswith(
-        "@expex.struct\n"
-        "class Params[D]:\n"
+        "class Params[D](expex.Struct):\n"
         "    w: f32[D, D]\n"
         "    b: f32[D]\n\n"
         "def layer[B, D](params: Params[D], x: f32[B, D]) -> f32[B, D]:"
@@ -238,7 +237,7 @@ def test_output_tuple_and_dict(plain):
     assert expex.tools.annotate(plain.stats, z((2, 3))).returns == "tuple[f32[B], f32[B]]"
     a = expex.tools.annotate(plain.summarize, z((5, 3)))
     assert a.returns == "SummarizeOutput[D]"
-    assert a.structs[0].source() == "@expex.struct\nclass SummarizeOutput[D]:\n    mean: f32[D]\n    total: f32"
+    assert a.structs[0].source() == "class SummarizeOutput[D](expex.Struct):\n    mean: f32[D]\n    total: f32"
 
 
 def test_namedtuple_is_made_generic(plain):
@@ -344,4 +343,4 @@ def test_inline_functions_have_source():
 
     a = expex.tools.annotate(mlp, {"w1": z((4, 7)), "w2": z((7, 3))}, z((2, 4)))
     assert a.signature == "def mlp[B, D, A, C](params: Params[D, A, C], x: f32[B, D]) -> f32[B, C]:"
-    assert a.structs[0].source() == "@expex.struct\nclass Params[D, A, C]:\n    w1: f32[D, A]\n    w2: f32[A, C]"
+    assert a.structs[0].source() == "class Params[D, A, C](expex.Struct):\n    w1: f32[D, A]\n    w2: f32[A, C]"

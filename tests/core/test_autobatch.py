@@ -23,16 +23,14 @@ from expex.core import function as _fn
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 
-@expex.module
-class Norm[D]:
+class Norm[D](expex.Module):
     scale: f32[D] = 1.0
 
     def __call__(self, x: f32[D]) -> f32[D]:
         return (x - x.mean()) * self.scale
 
 
-@expex.module
-class Block[D]:
+class Block[D](expex.Module):
     norm: Norm[D]
     w: f32[D, D] = jax.nn.initializers.normal(0.1)
 

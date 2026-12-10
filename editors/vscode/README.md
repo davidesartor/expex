@@ -26,7 +26,7 @@ to be installed in that environment. It is not published; install it from source
 **expex: Show diagram** (Ctrl+Alt+D), the editor's title bar or context menu, and a
 **Diagram** lens open it in an editor tab beside the code. While no tab is open, the
 expex icon in the activity bar shows it in the side bar instead.
-It shows `expex.tools.diagram(f)` for the typed function or `@expex.struct` method
+It shows `expex.tools.diagram(f)` for the typed function or `expex.Struct` method
 the cursor is in; on a struct's class, its `__call__`.
 
 - **It follows the cursor.** When the cursor rests in another function for 300 ms

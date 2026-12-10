@@ -30,8 +30,7 @@ import jax, jax.numpy as jnp, jax.random as jr
 import expex
 from expex import f32
 
-@expex.module
-class MLP[D, F]:
+class MLP[D, F](expex.Module):
     up: f32[D, F] = jax.nn.initializers.lecun_normal()
     bias: f32[F] = 0.0
     down: f32[F, D] = jax.nn.initializers.lecun_normal()
@@ -573,7 +572,7 @@ faster, below 1x slower.
   at 1.27x (1.15x median), gradients at 1.63x (1.63x median) and greedy
   generation at 1.47x (1.49x median).
 - **[Pgx](https://github.com/sotetsuk/pgx) Connect Four and Othello** (`examples/pgx/`):
-  one game per `@expex.struct`, with the rules as plain `if` / `for` / `while`.
+  one game per `expex.Struct`, with the rules as plain `if` / `for` / `while`.
   A Connect Four win is found by a `while` walk from the new stone, and a move
   is `board[row, col] = self.color`. Othello's eight directions are one `for`
   loop, staged as a `lax.scan`. A batch of games is `Othello.new(keys)`,
@@ -783,7 +782,7 @@ time; none proves shapes for all sizes or uses them for anything else.
 **Equinox** and **Flax** are module systems. Equinox modules are frozen
 dataclasses registered as pytrees, with filtered transformations; Flax linen
 separates module definitions from parameter dicts (`init` / `apply`), and NNX
-uses mutable Python objects. `@expex.module` is closest to Equinox's design,
+uses mutable Python objects. `expex.Module` is closest to Equinox's design,
 with construction from annotations added. expex also runs inside both: its
 methods can be decorated with `@expex.fn` ([Interop](interop.md)).
 

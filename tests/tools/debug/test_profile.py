@@ -41,16 +41,14 @@ def recur[T, D](xs: f32[T, D], w: f32[D, D]) -> f32[D]:
     return h
 
 
-@expex.module
-class Linear[D]:
+class Linear[D](expex.Module):
     w: f32[D, D]
 
     def __call__[B](self, x: f32[B, D]) -> f32[B, D]:
         return jnp.tanh(x @ self.w)
 
 
-@expex.module
-class Stack[D]:
+class Stack[D](expex.Module):
     layers: list[Linear[D]]
 
     def __call__[B](self, x: f32[B, D]) -> f32[B, D]:

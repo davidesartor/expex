@@ -5,7 +5,7 @@
 expex works on pytrees and plain JAX calls, so it can be adopted one module or
 one function at a time: annotate an Equinox or Flax module's arrays and
 decorate its methods, and the rest of the codebase keeps working. Optax
-optimizes `@expex.module` models as they are, and Orbax checkpoints them.
+optimizes `expex.Module` models as they are, and Orbax checkpoints them.
 
 | | Works | With a caveat | Does not work |
 |---|---|---|---|
@@ -96,14 +96,13 @@ MLP.__call__(): argument `x` does not match its annotation.
 ### Structs and Equinox modules inside each other
 
 ```python equinox
-@expex.module
-class Norm[D]:
+class Norm[D](expex.Module):
     scale: f32[D] = 1.0
 
     def __call__(self, x: f32[D]) -> f32[D]:
         return (x - x.mean()) / (x.std() + 1e-5) * self.scale
 
-class PreNorm[D, F](eqx.Module):                # an @expex.module inside an Equinox module
+class PreNorm[D, F](eqx.Module):                # an expex.Module inside an Equinox module
     norm: Norm[D]
     mlp: MLP[D, F]
 
@@ -114,8 +113,7 @@ class PreNorm[D, F](eqx.Module):                # an @expex.module inside an Equ
     def __call__(self, x: f32[D]) -> f32[D]:
         return self.mlp(self.norm(x))
 
-@expex.module
-class Head[D, V]:                               # an Equinox layer inside an @expex.module
+class Head[D, V](expex.Module):                 # an Equinox layer inside an expex.Module
     norm: Norm[D]
     out: eqx.nn.Linear                          # Equinox's own: its arrays are not annotated
 
@@ -296,8 +294,7 @@ Optax treats a struct as the pytree it is: `init`, `update` and
 ```python optax
 import optax
 
-@expex.module
-class Layer[D]:
+class Layer[D](expex.Module):
     w: f32[D, D] = jax.nn.initializers.normal(0.1)
     b: f32[D] = 0.0
     scale: f32[D] = 1.0
@@ -305,8 +302,7 @@ class Layer[D]:
     def __call__(self, x: f32[D]) -> f32[D]:
         return x + jax.nn.gelu(x @ self.w + self.b) * self.scale
 
-@expex.module
-class Net[D]:
+class Net[D](expex.Module):
     layers: list[Layer[D]]
 
     def __call__(self, x: f32[D]) -> f32[D]:

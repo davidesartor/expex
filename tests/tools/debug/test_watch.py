@@ -79,16 +79,14 @@ def test_planted_scale_is_flagged(setup):
     assert len(flagged) == len(w.flagged) and "blocks[1].mlp.__call__" in "".join(flagged)
 
 
-@expex.module
-class Logs[D]:
+class Logs[D](expex.Module):
     w: f32[D, D]
 
     def __call__(self, x: f32[D]) -> f32[D]:
         return jnp.log(x @ self.w)
 
 
-@expex.module
-class Net[D]:
+class Net[D](expex.Module):
     layers: list[Logs[D]]
 
     def __call__(self, x: f32[D]) -> f32[D]:

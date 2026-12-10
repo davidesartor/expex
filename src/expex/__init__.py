@@ -29,7 +29,7 @@ from .core.annotations.types import (
 from .core.decorators import fn
 from .core.function import config
 from .core.keys import seed
-from .core.modules import build, module, struct
+from .core.modules import Module, Struct, build
 from .core.staging.axes import einsum, rearrange
 from .core.staging.flow import Padded
 from .core.staging.loops import stack
@@ -44,8 +44,8 @@ from .tools import debug
 tools.annotate = _annotate  # expex.tools.annotate: the porting layer sits above tools/
 
 __all__ = [
-    # decorate
-    "fn", "struct", "module", "build",
+    # define
+    "fn", "Struct", "Module", "build",
     # annotate
     "f16", "f32", "f64", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "c64", "c128",
     "Float", "Int", "Bool", "Key", "Random", "Static", "Batch", "Dim",

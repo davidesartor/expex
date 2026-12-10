@@ -19,8 +19,7 @@ sys.path.insert(0, str(ROOT / "examples" / "mamba"))
 import mamba  # noqa: E402
 
 
-@expex.module
-class Layer[D, H]:
+class Layer[D, H](expex.Module):
     w: f32[H, D]
     b: f32[H]
     scale: float = 1.0
@@ -37,8 +36,7 @@ class Stats(NamedTuple):
     note: str = "none"
 
 
-@expex.module
-class Net[D, H]:
+class Net[D, H](expex.Module):
     proj: f32[H + 1, D]
     layers: list[Layer[D, H]]
     stats: Stats
@@ -56,8 +54,7 @@ class Net[D, H]:
         self.dims = (d, h)
 
 
-@expex.struct
-class NeedsAct[D]:
+class NeedsAct[D](expex.Struct):
     w: f32[D]
     act: Callable
 
@@ -206,8 +203,7 @@ def test_mamba(tmp_path):
 
 def test_bfloat16(tmp_path):
     p = tmp_path / "h.npz"
-    @expex.struct
-    class Half[D]:
+    class Half[D](expex.Struct):
         w: expex.Float[D]
 
     save(Half(jnp.arange(3, dtype=jnp.bfloat16)), p)

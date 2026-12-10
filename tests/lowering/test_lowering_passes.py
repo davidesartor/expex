@@ -85,8 +85,7 @@ def on_and_off(name: str, f, *args, exact: bool, others=None):
 # --------------------------------------------------------------- flat_dots
 
 
-@expex.module
-class Dense[I, O]:
+class Dense[I, O](expex.Module):
     kernel: f32[I, O] = jax.nn.initializers.glorot_uniform()
     bias: f32[O] = jax.nn.initializers.normal(1.0)
 
@@ -138,8 +137,7 @@ def test_flat_dots_off_is_jax_rule():
 # ------------------------------------------------------- merge_nested_maps
 
 
-@expex.module
-class Layer[I, O]:
+class Layer[I, O](expex.Module):
     kernel: f32[I + 4, O] = jax.nn.initializers.glorot_uniform()
     bias: f32[O] = jax.nn.initializers.normal(1.0)
 
@@ -174,16 +172,14 @@ def test_merge_nested_maps_off_nests():
 # -------------------------------------------------------------- scan_layers
 
 
-@expex.module
-class Block[W]:
+class Block[W](expex.Module):
     w: f32[W, W] = jax.nn.initializers.normal(0.3)
 
     def __call__(self, x: f32[W]) -> f32[W]:
         return x + jnp.tanh(x @ self.w)
 
 
-@expex.module
-class Stack[W]:
+class Stack[W](expex.Module):
     blocks: list[Block[W]]
 
     def __call__(self, x: f32[W]) -> f32[W]:

@@ -208,8 +208,7 @@ def test_a_class_s_fixed_sizes():
 
 
 def test_expex_struct():
-    @expex.module
-    class Grid[GR: Literal[2], GC: Literal[3]]:
+    class Grid[GR: Literal[2], GC: Literal[3]](expex.Module):
         cells: f32[GR, GC]
 
         def __call__(self, x: f32[GC]) -> f32[GR]:
@@ -222,8 +221,7 @@ def test_expex_struct():
 
 
 def test_a_struct_built_from_a_key_with_fixed_and_free_sizes():
-    @expex.module
-    class Layer[N, R = Literal[6]]:
+    class Layer[N, R = Literal[6]](expex.Module):
         w: f32[N, R] = jax.nn.initializers.normal(0.1)
         b: f32[R] = jax.nn.initializers.zeros
 
@@ -251,8 +249,7 @@ def test_a_struct_built_from_a_key_with_fixed_and_free_sizes():
 def test_a_struct_with_a_bad_default():
     with pytest.raises(TypeError) as e:
 
-        @expex.struct
-        class Bad[K = "two"]:
+        class Bad[K = "two"](expex.Struct):
             a: f32[K]
 
     assert e.value.code == "EX404"  # type: ignore[attr-defined]
@@ -274,8 +271,7 @@ def test_tools_list_it_as_fixed():
 
 
 def test_inspect_lists_it_as_fixed():
-    @expex.struct
-    class Grid[GR: Literal[2], GC: Literal[3]]:
+    class Grid[GR: Literal[2], GC: Literal[3]](expex.Struct):
         cells: f32[GR, GC]
 
     page = expex.tools.inspect(Grid(cells=jnp.ones((2, 3))))

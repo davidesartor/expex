@@ -270,8 +270,7 @@ class Pair(typing.NamedTuple):
     hi: jax.Array
 
 
-@expex.struct
-class Span[T]:
+class Span[T](expex.Struct):
     lo: f32[T]
     hi: f32[T]
     width: f32[T]
@@ -308,7 +307,7 @@ def test_page(transformer, tmp_path):
     calls = [b for b in data["boxes"] if b["k"] == "call"]
     assert {b["name"] for b in calls} >= {"Block.__call__", "Attention.__call__", "Attention.causal", "MLP.__call__"}
     attn = next(i for i, b in enumerate(data["boxes"]) if b["name"] == "Attention.__call__")
-    assert data["boxes"][attn]["o"] and data["boxes"][attn]["loc"].endswith("transformer.py:52")
+    assert data["boxes"][attn]["o"] and data["boxes"][attn]["loc"].endswith("transformer.py:50")
     assert "def __call__" in data["sources"][data["boxes"][attn]["src"]]
     assert data["start"] == data["depths"][0] and len(data["depths"]) >= 3  # a view per depth
     assert data["svgs"][data["start"]] == d.svg

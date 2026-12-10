@@ -66,7 +66,7 @@ def inspect(model: Any, /, *args: Any, loss: Any = None, **sizes: int) -> Inspec
             raise coded("EX705", TypeError("expex.tools.inspect: a class has no arrays to run; pass an instance for activations"))
     cls = type(model)
     if not getattr(cls, "__expex_struct__", False):
-        raise coded("EX705", TypeError(f"expex.tools.inspect: {cls.__name__} is not an @expex.struct"))
+        raise coded("EX705", TypeError(f"expex.tools.inspect: {cls.__name__} is not an expex.Struct"))
     call = unwrap(getattr(cls, "__call__", None))
     sizes = {**_call_sizes(model, args), **sizes} if args else dict(sizes)
     parts: dict[str, Any] = {}

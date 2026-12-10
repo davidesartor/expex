@@ -78,8 +78,7 @@ def ray_vmap(w, points):                          # nested jax.vmap
 
 print(dots(jax.grad(lambda w: jax.vmap(ray_vmap, (None, 0))(w, rays).sum()), jnp.ones((3, 8))))
 
-@expex.module
-class Point[D, F]:
+class Point[D, F](expex.Module):
     w: f32[D, F] = jax.nn.initializers.normal(0.3)
 
     def __call__(self, p: f32[D]) -> f32[F]:
@@ -192,8 +191,7 @@ first two calls, not later ones ([Vectorising](functions.md#vectorising)).
 ## Switching them
 
 ```python
-@expex.module
-class Tower[W]:
+class Tower[W](expex.Module):
     blocks: list[Point[W, W]]
 
     def __call__(self, x: f32[W]) -> f32[W]:

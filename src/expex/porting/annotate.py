@@ -421,16 +421,17 @@ class Struct(NamedTuple):
     name: str
     params: list[str]
     fields: list[tuple[str, str]]
-    kind: str  # "struct" (a new @expex.struct), "namedtuple" or "dataclass" (an existing class, made generic)
+    kind: str  # "struct" (a new expex.Struct), "namedtuple" or "dataclass" (an existing class, made generic)
 
     def ref(self) -> str:
         return f"{self.name}[{', '.join(self.params)}]" if self.params else self.name
 
     def source(self) -> str:
         tp = f"[{', '.join(self.params)}]" if self.params else ""
-        head = {"struct": "@expex.struct\n", "dataclass": "@dataclasses.dataclass\n"}.get(self.kind, "")
+        head = "@dataclasses.dataclass\n" * (self.kind == "dataclass")
+        base = {"struct": "(expex.Struct)", "namedtuple": "(NamedTuple)"}.get(self.kind, "")
         body = "".join(f"\n    {n}: {a}" for n, a in self.fields) or "\n    pass"
-        return f"{head}class {self.name}{tp}{'(NamedTuple)' * (self.kind == 'namedtuple')}:{body}"
+        return f"{head}class {self.name}{tp}{base}:{body}"
 
 
 class Annotation(Rewrite):

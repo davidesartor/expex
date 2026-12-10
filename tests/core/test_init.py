@@ -15,8 +15,7 @@ from expex import Dim, ShapeError, f32
 class Vocab(Dim): ...
 
 
-@expex.module
-class Linear[I, O]:
+class Linear[I, O](expex.Module):
     w: f32[O, I] = ini.lecun_normal(in_axis=-1, out_axis=-2)
     b: f32[O] = 0.0
     act: Callable = jax.nn.gelu
@@ -25,8 +24,7 @@ class Linear[I, O]:
         return self.act(self.w @ x + self.b)
 
 
-@expex.module
-class Block[D, F]:
+class Block[D, F](expex.Module):
     up: Linear[D, F]
     down: Linear[F, D]
 
@@ -34,8 +32,7 @@ class Block[D, F]:
         return x + self.down(self.up(x))
 
 
-@expex.module
-class Net[D, F]:
+class Net[D, F](expex.Module):
     embed: f32[Vocab, D] = ini.normal()
     blocks: list[Block[D, F]]
     scale: f32[D] = 1.0
@@ -78,8 +75,7 @@ def test_mistakes_are_explained():
     with pytest.raises(TypeError, match="unexpected keyword argument 'wat'"):
         Net(jr.key(0), D=8, F=16, Vocab=5, blocks=1, wat=1)
 
-    @expex.module
-    class NoInit[D]:
+    class NoInit[D](expex.Module):
         w: f32[D]
 
     with pytest.raises(TypeError, match="has no initializer"):

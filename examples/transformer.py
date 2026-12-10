@@ -19,8 +19,7 @@ class Vocab(Dim): ...
 dense = jax.nn.initializers.variance_scaling(1.0, "fan_in", "normal")
 
 
-@expex.module
-class LayerNorm[D]:
+class LayerNorm[D](expex.Module):
     scale: f32[D] = 1.0
     bias: f32[D] = 0.0
 
@@ -28,8 +27,7 @@ class LayerNorm[D]:
         return (x - x.mean()) / (x.std() + 1e-5) * self.scale + self.bias
 
 
-@expex.module
-class Attention[D]:
+class Attention[D](expex.Module):
     wq: f32[D, D] = dense
     wk: f32[D, D] = dense
     wv: f32[D, D] = dense
@@ -55,8 +53,7 @@ class Attention[D]:
         return expex.rearrange(out, to=(T, D)) @ self.wo  # H, K are merged back into D
 
 
-@expex.module
-class MLP[D, F]:
+class MLP[D, F](expex.Module):
     w1: f32[D, F] = dense
     w2: f32[F, D] = dense
 
@@ -64,8 +61,7 @@ class MLP[D, F]:
         return jax.nn.gelu(x @ self.w1) @ self.w2
 
 
-@expex.module
-class Block[D, F]:
+class Block[D, F](expex.Module):
     norm1: LayerNorm[D]
     attn: Attention[D]
     norm2: LayerNorm[D]
@@ -76,8 +72,7 @@ class Block[D, F]:
         return x + self.mlp(self.norm2(x))
 
 
-@expex.module
-class Transformer[D, F]:
+class Transformer[D, F](expex.Module):
     embed: f32[Vocab, D] = dense
     blocks: list[Block[D, F]]
     norm: LayerNorm[D]

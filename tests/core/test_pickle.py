@@ -14,8 +14,7 @@ def double[T](x: f32[T]) -> f32[T]:
     return x * 2
 
 
-@expex.module
-class Scale[D]:
+class Scale[D](expex.Module):
     w: f32[D]
 
     def __call__(self, x: f32[D]) -> f32[D]:

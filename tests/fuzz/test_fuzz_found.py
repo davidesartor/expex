@@ -46,7 +46,7 @@ def test_a_method_and_a_struct_field_whose_dtype_is_not_imported_are_refused():
         C().f(jnp.ones(3), jnp.ones(4, jnp.int32))  # a method's annotations are read at the first call
     assert e.value.code == "EX402"
     with pytest.raises(TypeError) as e:
-        define("@expex.struct\nclass f[D]:\n    w: f32[D, D]\n")
+        define("class f[D](expex.Struct):\n    w: f32[D, D]\n")
     assert e.value.code == "EX402"
 
 
@@ -303,8 +303,7 @@ def test_an_annotated_local_variable_that_matches_passes():
 def test_an_annotated_local_in_a_method_sees_the_class_sizes():
     # the check of annotated locals added above first missed a class's sizes (`H` of
     # `class Net[H]`) and refused `h: f32[H]` with EX402 (found by proving examples/ppo)
-    @expex.module
-    class Lin[H]:
+    class Lin[H](expex.Module):
         w: f32[H, H]
 
         def __call__(self, x: f32[H]) -> f32[H]:

@@ -6,8 +6,7 @@
 ```python
 from typing import Callable
 
-@expex.module
-class Block[D]:
+class Block[D](expex.Module):
     w: f32[D, D] = jax.nn.initializers.normal(0.1)   # how to make it
     b: f32[D] = 0.0
     act: Callable = jax.nn.gelu          # plain Python types are static fields
@@ -15,8 +14,7 @@ class Block[D]:
     def __call__[B](self, x: f32[B, D]) -> f32[B, D]:
         return x + self.act(x @ self.w + self.b)
 
-@expex.module
-class Stack[D]:
+class Stack[D](expex.Module):
     blocks: list[Block[D]]
 
     def __call__[B](self, x: f32[B, D]) -> f32[B, D]:
@@ -72,11 +70,11 @@ grads = jax.grad(lambda m: m(jnp.ones((4, 16))).sum())(model)   # a Stack too
 TypeError: Stack(key, ...) needs D: the size of `blocks[*].w` (f32[D, D]). Pass it by name, e.g. Stack(key, D=64, ...).
 ```
 
-`@expex.struct` is the record under a module: the same frozen dataclass,
+`expex.Struct` is the record under a module: the same frozen dataclass,
 pytree and checked methods, without the parts that make a module a parametric
 function. It takes its values (`Heads(w)`), has no constructor from a key, no
-initializer defaults, no `compute_dtype` and no `.vectorize`. Use it for
-states, configs and results; `@expex.module` for anything with parameters to
+initializer defaults and no `.vectorize`. Use it for
+states, configs and results; `expex.Module` for anything with parameters to
 build.
 
 Annotations can use the fields through `self`, and a method's
@@ -85,8 +83,7 @@ checked whenever an instance is passed in, and assumed by every function that
 receives one, including the prover:
 
 ```python
-@expex.struct
-class Heads[D]:
+class Heads[D](expex.Struct):
     w: f32[D, D]
     heads: int = 4
 
@@ -98,7 +95,7 @@ Heads(jnp.eye(8)).split(jnp.ones((5, 8))).shape      # (4, 5, 2)
 print(expex.tools.prove(Heads.split).ok)                      # True
 ```
 
-**Type checkers** (pyright, mypy) see `@expex.module` and `@expex.struct` as a frozen
+**Type checkers** (pyright, mypy) see an `expex.Module` and an `expex.Struct` as a frozen
 dataclass (`typing.dataclass_transform`): they know the fields, their types,
 the value constructor `Block(w, b)`, and that assigning a field is an
 error. They do not know the constructor that builds from a key:
@@ -162,8 +159,7 @@ place in plain Python. Called from plain Python, the method hands the new model
 back, in front of what it returns (or alone, when it returns nothing):
 
 ```python
-@expex.module
-class Cell[D]:
+class Cell[D](expex.Module):
     w: f32[D, D] = jax.nn.initializers.orthogonal()
     h: f32[D] = 0.0
 

@@ -167,8 +167,7 @@ def test_unannotated_arrays_in_tools(tmp_path):
     assert e.value.code == "EX501"
 
 
-@expex.module
-class Layer[D]:
+class Layer[D](expex.Module):
     w: f32[D, D] = jax.nn.initializers.normal(0.1)
     b: f32[D] = 0.0
     scale: f32[D] = 1.0
@@ -177,8 +176,7 @@ class Layer[D]:
         return x + jax.nn.gelu(x @ self.w + self.b) * self.scale
 
 
-@expex.module
-class Net[D]:
+class Net[D](expex.Module):
     layers: list[Layer[D]]
 
     def __call__(self, x: f32[D]) -> f32[D]:
@@ -187,8 +185,7 @@ class Net[D]:
         return x
 
 
-@expex.module
-class Deep[D, L]:
+class Deep[D, L](expex.Module):
     layers: Batch[Layer[D], L]
 
 
@@ -278,8 +275,7 @@ def test_equinox_methods():
 def test_equinox_and_structs_nested(tmp_path):
     eqx = pytest.importorskip("equinox")
 
-    @expex.module
-    class Norm[D]:
+    class Norm[D](expex.Module):
         scale: f32[D] = 1.0
 
         def __call__(self, x: f32[D]) -> f32[D]:
@@ -296,8 +292,7 @@ def test_equinox_and_structs_nested(tmp_path):
         def __call__(self, x: f32[D]) -> f32[D]:
             return self.norm(x) @ self.w
 
-    @expex.module
-    class Head[D, V]:  # an Equinox layer in a struct
+    class Head[D, V](expex.Module):  # an Equinox layer in a struct
         norm: Norm[D]
         out: eqx.nn.Linear
 

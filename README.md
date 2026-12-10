@@ -86,8 +86,7 @@ params = init(jr.key(0), D=64, L=12)
 ys = jax.vmap(stack, in_axes=(None, 0))(params, jnp.ones((8, 64)))
 
 # expex
-@expex.module
-class Block[D]:
+class Block[D](expex.Module):
     w: f32[D, D] = jax.nn.initializers.normal(0.1)
     b: f32[D] = 0.0
 
@@ -95,8 +94,7 @@ class Block[D]:
         y = self.w @ x + self.b
         return x + jax.nn.gelu(y)
 
-@expex.module
-class Stack[D]:
+class Stack[D](expex.Module):
     blocks: list[Block[D]]
 
     def __call__(self, x: f32[D]) -> f32[D]:

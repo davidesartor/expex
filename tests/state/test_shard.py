@@ -42,8 +42,7 @@ def test_on_eight_devices():
     assert "skipped" not in r.stdout.splitlines()[-1].replace("1 skipped", ""), r.stdout
 
 
-@expex.module
-class Block[D, F]:
+class Block[D, F](expex.Module):
     w: f32[D, F]
     b: f32[F]
     scale: float = 1.0
@@ -52,8 +51,7 @@ class Block[D, F]:
         return jnp.tanh(x @ self.w + self.b) * self.scale
 
 
-@expex.module
-class Model[D, F]:
+class Model[D, F](expex.Module):
     up: Block[D, F]
     blocks: list[Block[F, F]]
     head: f32[F]

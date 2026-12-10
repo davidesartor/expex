@@ -113,8 +113,7 @@ def test_compile_cache(tmp_path):
 
 
 def test_jitted_methods_bound_to_instances_work_with_tools():
-    @expex.module
-    class S[D]:
+    class S[D](expex.Module):
         w: f32[D]
         heads: int = 2
 

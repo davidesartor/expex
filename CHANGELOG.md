@@ -75,13 +75,13 @@ JAX 0.12.
   eager typed call costs 11.4 µs of checks. Source:
   `benchmarks/results/overhead-cpu-2026-12-06-v0.4.md`.
 - Mixed precision: `@expex.fn(compute_dtype=jnp.bfloat16)`,
-  `@expex.module(compute_dtype=...)`; `expex.consts.eps`, `expex.consts.tiny`,
+  `class M(expex.Module, compute_dtype=...)`; `expex.consts.eps`, `expex.consts.tiny`,
   `expex.consts.huge` follow the dtype they meet.
 
 ### Structs and modules
 
-- `@expex.struct` classes are typed, immutable records: pytrees whose methods are typed
-  calls, and that iterate over their batch axis (`for t in traj:`). `@expex.module` adds
+- `expex.Struct` subclasses are typed, immutable records: pytrees whose methods are typed
+  calls, and that iterate over their batch axis (`for t in traj:`). `expex.Module` adds
   parameters to a struct: modules build from their annotations
   (`Stack(key, D=64, blocks=12)`), from a config (`Stack(key, cfg)`), or from values;
   `model.sizes` reads the sizes back. An int field annotated with a size is that size

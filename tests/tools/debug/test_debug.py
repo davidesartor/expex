@@ -204,8 +204,7 @@ def test_jax_checkpoint_on_methods_saves_memory_and_keeps_gradients():
     import expex
 
     def make(policy):
-        @expex.module
-        class Layer[D]:
+        class Layer[D](expex.Module):
             w: f32[D, D]
 
             def __call__[B](self, x: f32[B, D]) -> f32[B, D]:

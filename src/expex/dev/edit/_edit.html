@@ -207,7 +207,7 @@
       d.addEventListener("pointerdown", ev => startEntry(ev, e));
       list.append(d);
     }
-    if (!list.children.length) list.innerHTML = `<p class="hint" style="padding:0 6px">No @expex.module, @expex.struct or @expex.fn ${q ? "matches" : "is importable here"}.</p>`;
+    if (!list.children.length) list.innerHTML = `<p class="hint" style="padding:0 6px">No expex.Module, expex.Struct or @expex.fn ${q ? "matches" : "is importable here"}.</p>`;
   }
   search.addEventListener("input", palette);
 

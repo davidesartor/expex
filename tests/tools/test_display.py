@@ -15,16 +15,14 @@ from expex import f32, i32
 d = importlib.import_module("expex.tools.display")
 
 
-@expex.module
-class Block[D, F]:
+class Block[D, F](expex.Module):
     w1: f32[D, F] = jax.nn.initializers.normal(0.1)
     w2: f32[F, D] = jax.nn.initializers.normal(0.1)
     b: f32[D] = 0.0
     act: Callable = jax.nn.gelu
 
 
-@expex.module
-class Net[D, F]:
+class Net[D, F](expex.Module):
     blocks: list[Block[D, F]]
     scale: f32[D] = 1.0
     heads: int = 4
@@ -130,7 +128,7 @@ def test_printing_is_lazy_and_never_imports_treescope():
 
     code = (
         "import sys, jax.random as jr, expex\nfrom expex import f32\n"
-        "@expex.module\nclass L[D]:\n    w: f32[D, D] = 0.0\n"
+        "class L[D](expex.Module):\n    w: f32[D, D] = 0.0\n"
         "m = L(jr.key(0), D=4)\n"
         "print(m)\nexpex.tools.display(m)\nprint('treescope' in sys.modules)\n"
     )

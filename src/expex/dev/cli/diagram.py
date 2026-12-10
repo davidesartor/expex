@@ -70,7 +70,7 @@ def _resolve(mod: Any, qualname: str) -> tuple[Any, str] | str:
             return f"class `{qualname}` has no `__call__` to draw: put the cursor in one of its methods"
         obj, qualname = getattr(obj, "__call__"), qualname + ".__call__"
     if not (callable(obj) and hasattr(obj, "raw") and hasattr(obj, "params")):  # an @fn (Fn), unbound
-        return f"`{qualname}` is not a typed function (@expex.fn, or a method of an @expex.module or @expex.struct): there is nothing to draw"
+        return f"`{qualname}` is not a typed function (@expex.fn, or a method of an expex.Module or expex.Struct): there is nothing to draw"
     return obj, qualname
 
 

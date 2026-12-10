@@ -378,8 +378,7 @@ DIAGRAM = """\
     from expex import f32
 
 
-    @expex.struct
-    class MLP[D, F]:
+    class MLP[D, F](expex.Struct):
         w1: f32[D, F]
         w2: f32[F, D]
 
@@ -388,8 +387,7 @@ DIAGRAM = """\
             return h @ self.w2
 
 
-    @expex.struct
-    class Probe[D, F]:
+    class Probe[D, F](expex.Struct):
         mlp: MLP[D, F]
         w: f32[D]
 
@@ -414,7 +412,7 @@ def test_diagram_json(tmp_path):
     code, d = diagram(tmp_path, "dmodel.py:Probe")  # a struct: its __call__
     assert code == 0
     assert set(d) == {"file", "qualname", "name", "line", "status", "svg", "html", "sources", "error", "reason"}
-    assert (d["file"], d["qualname"], d["name"], d["line"]) == (file, "Probe.__call__", "Probe.__call__", 21)
+    assert (d["file"], d["qualname"], d["name"], d["line"]) == (file, "Probe.__call__", "Probe.__call__", 19)
     assert (d["status"], d["error"], d["reason"]) == ("proved", None, None)
     assert d["svg"].startswith("<svg") and 'class="expex-diagram"' in d["svg"]
     assert d["html"].startswith("<!doctype html>") and "Probe.__call__" in d["html"]
@@ -424,13 +422,13 @@ def test_diagram_json(tmp_path):
     lines = {i: d["sources"][i]["line"] for i in ids}
     assert all(d["sources"][i]["file"] == file for i in ids)
     calls = re.findall(r'data-id="(b\d+)"', d["svg"])
-    assert [lines[c] for c in calls] == [11]  # MLP.__call__
-    assert 23 in lines.values()  # `y @ self.w`: the matmul
-    assert lines["n0"] == 21  # the input x: the def
+    assert [lines[c] for c in calls] == [10]  # MLP.__call__
+    assert 21 in lines.values()  # `y @ self.w`: the matmul
+    assert lines["n0"] == 19  # the input x: the def
 
     # FILE:LINE is the function the line is in; the same diagram
-    assert diagram(tmp_path, "dmodel.py:23")[1]["qualname"] == "Probe.__call__"
-    assert diagram(tmp_path, "dmodel.py:6")[1]["qualname"] == "MLP.__call__"  # the decorator of a struct
+    assert diagram(tmp_path, "dmodel.py:21")[1]["qualname"] == "Probe.__call__"
+    assert diagram(tmp_path, "dmodel.py:6")[1]["qualname"] == "MLP.__call__"  # the class line of a struct
     r = expex("diagram", "dmodel.py:MLP.__call__", "-o", "mlp.svg", cwd=tmp_path)
     assert r.returncode == 0 and (tmp_path / "mlp.svg").read_text().startswith("<svg")
 
@@ -449,7 +447,7 @@ def test_diagram_error_and_reasons(tmp_path):
     assert e["node"] in d["sources"] and e["node"] in d["svg"]
     assert re.search(rf'data-id="{e["node"]}"[^>]*>\s*<rect class="f-errf k-err"', d["svg"])
     assert e["path"] and all(p in d["sources"] for p in e["path"])
-    assert e["line"] == 22 and d["sources"][e["node"]] == {"file": file, "line": 11}
+    assert e["line"] == 20 and d["sources"][e["node"]] == {"file": file, "line": 10}
     assert '"error": {' in d["html"]  # the page shows the error too
 
     # an error that is not a ShapeError, in the function itself: its node is the function's own
@@ -493,7 +491,7 @@ def test_serve(tmp_path):
         assert a["reloaded"] == 0
         # a save that breaks it: the module is imported again
         edit(tmp_path / "smodel.py", "y = self.mlp(x)", "y = self.mlp(x[:, 1:])")
-        a = ask(id=3, command="diagram", target=f"{file}:22")
+        a = ask(id=3, command="diagram", target=f"{file}:20")
         assert a["reloaded"] >= 1 and a["result"]["error"]["code"] == "EX101"
         a = ask(id=4, command="shapes", file=file)
         assert a["reloaded"] == 0 and a["result"]["diagnostics"][0]["code"] == "EX101"

@@ -94,7 +94,7 @@ def shift_right[B, T](tokens: Int[B, T]) -> Int[B, T + 1]:
 
 ## Parameters and results
 
-A dict of parameters becomes an `@expex.struct`, and the body reads its
+A dict of parameters becomes an `expex.Struct`, and the body reads its
 fields (`params.up` for `params["up"]`); callers then pass `Params(...)`.
 NamedTuples are made generic, tuples and lists annotated element by element,
 and a result that is a dict becomes a struct too.
@@ -109,8 +109,7 @@ print(expex.tools.annotate(ffn, ffn_params, jnp.ones((2, 4))))
 ```
 
 ```
-@expex.struct
-class Params[D, A]:
+class Params[D, A](expex.Struct):
     up: f32[D, A]
     b: f32[A]
     down: f32[A, D]

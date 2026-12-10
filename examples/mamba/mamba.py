@@ -23,8 +23,7 @@ import expex
 from expex import Int, Key, f32, fn
 
 
-@expex.module
-class RMSNorm[D]:
+class RMSNorm[D](expex.Module):
     weight: f32[D] = 1.0
     bias: f32[D] = 0.0
     eps: float = 1e-5
@@ -46,8 +45,7 @@ def selective_scan[T, E, N](
     return jnp.asarray(ys)
 
 
-@expex.struct
-class State[E, N, K]:
+class State[E, N, K](expex.Struct):
     """What the mixer remembers between tokens when generating."""
 
     conv: f32[E, K]
@@ -68,8 +66,7 @@ def s4d_real(key: Key, shape: tuple[int, ...], dtype=jnp.float32):
     return jnp.log(jnp.broadcast_to(jnp.arange(1, shape[-1] + 1, dtype=dtype), shape))
 
 
-@expex.module
-class Mixer[D, E, N, R, K]:
+class Mixer[D, E, N, R, K](expex.Module):
     """The Mamba block: model width D, inner width E, state N, dt rank R, conv width K."""
 
     in_proj: f32[2 * E, D] = linear
@@ -112,8 +109,7 @@ class Mixer[D, E, N, R, K]:
         return self.out_proj @ (y * jax.nn.silu(z)), State(conv, ssm)
 
 
-@expex.module
-class Block[D, E, N, R, K]:
+class Block[D, E, N, R, K](expex.Module):
     norm: RMSNorm[D]
     mixer: Mixer[D, E, N, R, K]
 
@@ -125,8 +121,7 @@ class Block[D, E, N, R, K]:
         return h + y, state
 
 
-@expex.module
-class Mamba[V, P, D, E, N, R, K]:
+class Mamba[V, P, D, E, N, R, K](expex.Module):
     """A language model: vocabulary V (embedding table padded to P rows), width D."""
 
     embedding: f32[P, D] = jax.nn.initializers.normal(1.0)

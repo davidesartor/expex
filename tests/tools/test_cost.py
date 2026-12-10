@@ -43,8 +43,7 @@ def recur[T, D](xs: f32[T, D], w: f32[D, D]) -> f32[D]:
     return h
 
 
-@expex.module
-class Linear[I, O]:
+class Linear[I, O](expex.Module):
     w: f32[I, O]
     b: f32[O]
 
@@ -52,8 +51,7 @@ class Linear[I, O]:
         return x @ self.w + self.b
 
 
-@expex.module
-class Stack[D]:
+class Stack[D](expex.Module):
     layers: list[Linear[D, D]]
 
     def __call__[B](self, x: f32[B, D]) -> f32[B, D]:

@@ -208,16 +208,14 @@ def test_staged_loop_bodies_are_traced_once():
 # ------------------------------------------- a list of layers, unrolled
 
 
-@expex.module
-class Norm[D]:
+class Norm[D](expex.Module):
     scale: f32[D] = 1.0
 
     def __call__(self, x: f32[D]) -> f32[D]:
         return (x - x.mean()) * jax.lax.rsqrt(x.var() + 1e-6) * self.scale
 
 
-@expex.module
-class Residual[D]:
+class Residual[D](expex.Module):
     norm: Norm[D]
     w: f32[D, D] = jax.nn.initializers.normal(0.3)
 
@@ -225,8 +223,7 @@ class Residual[D]:
         return x + jnp.tanh(self.norm(x) @ self.w)
 
 
-@expex.module
-class Tower[D]:
+class Tower[D](expex.Module):
     blocks: list[Residual[D]]
 
     def __call__(self, x: f32[D]) -> f32[D]:

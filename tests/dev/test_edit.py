@@ -22,32 +22,28 @@ import expex
 from expex import f32
 
 
-@expex.module
-class Norm[D]:
+class Norm[D](expex.Module):
     scale: f32[D] = 1.0
 
     def __call__(self, x: f32[D]) -> f32[D]:
         return x / jnp.sqrt((x * x).mean() + 1e-6) * self.scale
 
 
-@expex.module
-class Gate[D]:
+class Gate[D](expex.Module):
     w: f32[D] = 1.0
 
     def __call__(self, x: f32[D]) -> f32[D]:
         return x * jax.nn.sigmoid(self.w)
 
 
-@expex.module
-class Up[D, F]:
+class Up[D, F](expex.Module):
     w: f32[D, F] = jax.nn.initializers.normal(0.1)
 
     def __call__(self, x: f32[D]) -> f32[F]:
         return x @ self.w
 
 
-@expex.module
-class Liar[D]:
+class Liar[D](expex.Module):
     """Declares f32[D] -> f32[D] but doubles its input's length."""
 
     w: f32[D] = 1.0
@@ -56,16 +52,14 @@ class Liar[D]:
         return jnp.concatenate([x, x])
 
 
-@expex.module
-class Bare[D]:
+class Bare[D](expex.Module):
     """Nothing to build from a key."""
 
     def __call__(self, x: f32[D]) -> f32[D]:
         return x
 
 
-@expex.module
-class Block[D, F]:
+class Block[D, F](expex.Module):
     norm1: Norm[D]
     up: Up[D, F]
     down: Up[F, D]
@@ -75,8 +69,7 @@ class Block[D, F]:
         return x + self.down(h)
 
 
-@expex.module
-class Stack[D, F]:
+class Stack[D, F](expex.Module):
     blocks: list[Block[D, F]]
     norm: Norm[D]
 
@@ -257,8 +250,7 @@ def rnn[T, D](xs: f32[T, D], h: f32[D]) -> f32[D]:
     return h
 
 
-@expex.struct
-class Deep[D, F]:
+class Deep[D, F](expex.Struct):
     blocks: list[Block[D, F]]
     norm: Norm[D]
 

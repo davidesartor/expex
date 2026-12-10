@@ -1,4 +1,4 @@
-"""``@expex.struct``: a typed, immutable record; ``@expex.module``: one built from a key, with parameters."""
+"""``expex.Struct``: a typed, immutable record; ``expex.Module``: one built from a key, with parameters."""
 
 import copy
 import dataclasses
@@ -8,7 +8,7 @@ import inspect
 import os
 import re
 import warnings
-from typing import Any, Callable, TypeVar, dataclass_transform, overload
+from typing import TYPE_CHECKING, Any, Callable, Self, dataclass_transform
 
 import jax
 import jax.numpy as jnp
@@ -28,33 +28,39 @@ from .jax_private import ArrayImpl as _ArrayImpl
 from .decorators import CompiledMethod, fn
 from .function import BoundFn, Fn, unwrap
 
-T = TypeVar("T", bound=type)
 MISSING: Any = dataclasses.MISSING
 
 _SKIP = {"__init__", "__post_init__", "__repr__", "__eq__", "__hash__", "__init_subclass__"}
 
 
 @dataclass_transform(frozen_default=True)
-def struct(cls: T, /) -> T:
-    """A typed, immutable record that JAX can trace: fields are given, methods are checked."""
-    return _decorate(None, False, sym.caller_locals())(cls)
+class Struct:
+    """A typed, immutable record that JAX can trace: fields are given, methods are checked.
 
-
-@overload
-def module(cls: T, /) -> T: ...
-@overload
-def module(*, compute_dtype: Any = None) -> Callable[[T], T]: ...
-@dataclass_transform(frozen_default=True)
-def module(cls: Any = None, /, *, compute_dtype: Any = None) -> Any:
-    """A struct with parameters: ``Cls(key, D=64)`` builds its arrays from their annotations.
-
-    ``compute_dtype`` (``jnp.bfloat16``) is mixed precision for the methods
-    defined in the class that do not set their own
-    (``@expex.fn(compute_dtype=...)``): see ``@expex.fn``. Modules called from
-    them compute in the same dtype unless they set another.
+    ``class X(expex.Struct, compute_dtype=jnp.bfloat16)`` is mixed precision for the
+    methods defined in the class that do not set their own
+    (``@expex.fn(compute_dtype=...)``), and on a subclass for the inherited ones:
+    see ``@expex.fn``. Modules called from them compute in the same dtype unless they set another.
     """
-    build = _decorate(precision.dtype_of(compute_dtype, "compute_dtype"), True, sym.caller_locals())
-    return build(cls) if cls is not None else build
+
+    if TYPE_CHECKING:  # set on each subclass, where a field of the same name wins
+
+        @property
+        def sizes(self) -> dict[str, int]: ...
+        def replace(self, **changes: Any) -> Self: ...
+
+    def __init_subclass__(cls, *, compute_dtype: Any = None, _root: bool = False, **rest: Any) -> None:
+        super().__init_subclass__(**rest)
+        if not _root:
+            _decorate(precision.dtype_of(compute_dtype, "compute_dtype"), issubclass(cls, Module), sym.caller_locals())(cls)
+
+
+class Module(Struct, _root=True):
+    """A struct with parameters: ``Cls(key, D=64)`` builds its arrays from their annotations."""
+
+    if TYPE_CHECKING:  # set on each subclass that has a ``__call__``
+
+        def vectorize(self, *args: Any, **kwargs: Any) -> Any: ...
 
 
 def _decorate(compute: Any, is_module: bool, localns: dict[str, Any]) -> Callable[[Any], Any]:
@@ -141,7 +147,7 @@ def _shown(name: str) -> Callable[..., Any]:
 
 
 def _inherit_compute(cls: Any, compute: Any) -> None:
-    """``@expex.module(compute_dtype=...)`` on a subclass: its inherited methods compute in it too."""
+    """``class Model16(Model, compute_dtype=...)``: its inherited methods compute in it too."""
     for base in cls.__mro__[1:]:
         for name, value in vars(base).items() if getattr(base, "__expex_struct__", False) else ():
             if name in vars(cls) or name in _SKIP or (name.startswith("__") and name != "__call__"):
@@ -522,7 +528,7 @@ def _sizes_and_fields(cls: Any) -> tuple[set[str], set[str], Spec]:
 def build[C](cls: type[C], key: Any, config: Any = None, /, **given: Any) -> C:
     """Build ``cls`` from its annotations: ``expex.build(Stack, key, D=64, blocks=12)``."""
     if not dataclasses.is_dataclass(cls):
-        raise coded("EX306", TypeError(f"expex.build: {getattr(cls, '__name__', cls)!r} is not an @expex.module class."))
+        raise coded("EX306", TypeError(f"expex.build: {getattr(cls, '__name__', cls)!r} is not an expex.Module class."))
     return _build_root(cls, key, given, f"expex.build({cls.__name__}, key, ...)", config)
 
 

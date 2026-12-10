@@ -48,8 +48,7 @@ from expex import Batch, Bool, Key, f32, i32
 ROOT, UNVISITED, NO_PARENT = 0, -1, -1
 
 
-@expex.struct
-class Root[A, E]:
+class Root[A, E](expex.Struct):
     """The representation network's output for the state at the root (mctx's `RootFnOutput`)."""
 
     prior_logits: f32[A]
@@ -57,8 +56,7 @@ class Root[A, E]:
     embedding: f32[E]
 
 
-@expex.struct
-class Step[A]:
+class Step[A](expex.Struct):
     """The recurrent function's output for one transition (mctx's `RecurrentFnOutput`)."""
 
     reward: f32
@@ -70,8 +68,7 @@ class Step[A]:
 type Select = Callable[..., i32]
 
 
-@expex.struct
-class Summary[A]:
+class Summary[A](expex.Struct):
     """Statistics of the root (mctx's `SearchSummary`)."""
 
     visit_counts: f32[A]
@@ -80,8 +77,7 @@ class Summary[A]:
     qvalues: f32[A]
 
 
-@expex.struct
-class Tree[N, A, E]:
+class Tree[N, A, E](expex.Struct):
     """A search tree of N nodes: node 0 is the root, node i is the one first reached by simulation i."""
 
     node_visits: i32[N]
@@ -356,8 +352,7 @@ def considered_visits(considered: int, simulations: int) -> tuple[int, ...]:
     return tuple(sequence[:simulations])
 
 
-@expex.struct
-class Policy[N, A, E]:
+class Policy[N, A, E](expex.Struct):
     """mctx's `PolicyOutput`: the action to take, the training target and the tree."""
 
     action: i32
@@ -465,8 +460,7 @@ def gumbel_decision[N, A, E](
     return Policy(masked_argmax(score, tree.root_invalid_actions), weights, tree)
 
 
-@expex.struct
-class MDP[S, A]:
+class MDP[S, A](expex.Struct):
     """A deterministic tabular MDP; states are one-hot vectors of width S."""
 
     transitions: i32[S, A]

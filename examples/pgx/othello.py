@@ -44,8 +44,7 @@ MINE, THEIRS, EMPTY = 1, -1, 0
 DIRECTIONS = jnp.array([(0, 1), (0, -1), (1, 0), (-1, 0), (1, -1), (-1, 1), (1, 1), (-1, -1)])
 
 
-@expex.struct
-class Othello:
+class Othello(expex.Struct):
     current_player: i32
     observation: Bool[Side, Side, Players]
     rewards: f32[Players]

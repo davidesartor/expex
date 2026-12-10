@@ -108,8 +108,7 @@ def test_no_automatic_batching_unless_asked(tmp_path, mode, monkeypatch):
         def own_style[D](x: expex.f32[D]) -> expex.f32:
             return jnp.sqrt((x * x).sum())
 
-        @expex.module
-        class Scale:
+        class Scale(expex.Module):
             w: Float[Array, "d"]
 
             def __call__(self, x: Float[Array, "d"]) -> Float[Array, "d"]:

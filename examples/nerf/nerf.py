@@ -64,8 +64,7 @@ def posenc[X](x: f32[X], min_deg: int, max_deg: int) -> f32[X * (1 + 2 * (max_de
     return jnp.concatenate([x, jnp.sin(jnp.concatenate([scaled, scaled + 0.5 * jnp.pi]))])
 
 
-@expex.module
-class Dense[I, O]:
+class Dense[I, O](expex.Module):
     kernel: f32[I, O] = jax.nn.initializers.glorot_uniform()
     bias: f32[O] = 0.0
 
@@ -73,8 +72,7 @@ class Dense[I, O]:
         return x @ self.kernel + self.bias
 
 
-@expex.module
-class MLP[P, V, W, C]:
+class MLP[P, V, W, C](expex.Module):
     """Density at a point (P features), and colour from the point and the view direction (V features).
 
     Width W; the point is fed in again after `skip`, and the colour branch is C wide.
@@ -146,8 +144,7 @@ def sample_pdf[N, F](bins: f32[N + 1], weights: f32[N], u: f32[F]) -> f32[F]:
     return jax.lax.stop_gradient(bins[lo] + t * (bins[hi] - bins[lo]))
 
 
-@expex.module
-class NeRF[P, V, W, C]:
+class NeRF[P, V, W, C](expex.Module):
     """The coarse and fine MLPs, and how a ray is rendered with them. Defaults are the original's."""
 
     coarse: MLP[P, V, W, C]

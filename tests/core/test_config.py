@@ -15,8 +15,7 @@ import expex
 from expex import f32
 
 
-@expex.module
-class Attention[D]:
+class Attention[D](expex.Module):
     wq: f32[D, D] = jax.nn.initializers.normal(0.1)
     heads: int = 4
 
@@ -26,8 +25,7 @@ class Attention[D]:
         return jax.nn.softmax(h, axis=-1).reshape(T, D)
 
 
-@expex.module
-class Block[D, F]:
+class Block[D, F](expex.Module):
     attn: Attention[D]
     w1: f32[D, F] = jax.nn.initializers.normal(0.1)
     w2: f32[F, D] = jax.nn.initializers.normal(0.1)
@@ -37,8 +35,7 @@ class Block[D, F]:
         return x + jax.nn.gelu(x @ self.w1) @ self.w2
 
 
-@expex.module
-class Model[D, F]:
+class Model[D, F](expex.Module):
     embed: f32[D] = 1.0
     blocks: list[Block[D, F]]
 
@@ -49,13 +46,11 @@ class Model[D, F]:
         return x
 
 
-@expex.module
-class Single[D]:  # one field: the config binds to it in the constructor
+class Single[D](expex.Module):  # one field: the config binds to it in the constructor
     w: f32[D] = 0.0
 
 
-@expex.module
-class Activated[D]:  # the field after the key takes any callable
+class Activated[D](expex.Module):  # the field after the key takes any callable
     w: f32[D] = 0.0
     act: Callable = jax.nn.relu
 
@@ -212,8 +207,7 @@ def test_a_tool_given_something_else():
 def test_field_wise_construction_costs_the_same():
     """The config goes through the constructor's slow path only: values are as fast as before."""
 
-    @expex.module
-    class Plain[D]:
+    class Plain[D](expex.Module):
         w: f32[D, D] = jax.nn.initializers.normal(0.1)
         b: f32[D] = 0.0
 
@@ -227,8 +221,7 @@ def test_field_wise_construction_costs_the_same():
 def test_a_class_with_post_init_takes_a_config_too():
     """The generated constructor calls ``__post_init__`` after taking values (not after building)."""
 
-    @expex.module
-    class Checked[D]:
+    class Checked[D](expex.Module):
         w: f32[D] = 0.0
         heads: int = 1
 

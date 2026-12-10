@@ -634,8 +634,7 @@ def test_loop_lowering_can_be_switched_off(monkeypatch):
     assert n_eqns(total, jnp.arange(4.0)) > 4
 
 
-@expex.struct
-class Step:
+class Step(expex.Struct):
     r: f32
     d: f32
 

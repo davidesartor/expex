@@ -12,8 +12,7 @@ import expex
 from expex import f32
 
 
-@expex.module
-class Block[D]:
+class Block[D](expex.Module):
     w: f32[D, D] = jax.nn.initializers.normal(0.1)
     b: f32[D] = 0.0
     act: Callable = jax.nn.gelu
@@ -22,8 +21,7 @@ class Block[D]:
         return x + self.act(x @ self.w + self.b)
 
 
-@expex.module
-class Stack[D]:
+class Stack[D](expex.Module):
     blocks: list[Block[D]]
 
     def __call__[B](self, x: f32[B, D]) -> f32[B, D]:
@@ -32,8 +30,7 @@ class Stack[D]:
         return x
 
 
-@expex.module
-class Probe[D]:
+class Probe[D](expex.Module):
     stack: Stack[D]
     w: f32[D] = 1.0
 
@@ -96,8 +93,7 @@ def test_struct_print(stack):
 
 
 def test_printing_keeps_equality_and_hashing():
-    @expex.struct
-    class Cfg:
+    class Cfg(expex.Struct):
         n: int = 3
         name: str = "a"
 
@@ -112,8 +108,7 @@ def test_struct_display_under_eval_shape():
 
 
 def test_user_repr_html_is_kept():
-    @expex.struct
-    class Own:
+    class Own(expex.Struct):
         x: f32[3]
 
         def _repr_html_(self) -> str:
@@ -181,7 +176,7 @@ def test_nothing_is_built_on_normal_calls():
         "from expex import f32\n"
         "d = importlib.import_module('expex.tools.display'); calls = []; tree = d.tree\n"
         "d.tree = lambda *a, **k: (calls.append(1), tree(*a, **k))[1]\n"
-        "@expex.module\nclass L[D]:\n    w: f32[D, D] = 0.0\n"
+        "class L[D](expex.Module):\n    w: f32[D, D] = 0.0\n"
         "    def __call__[B](self, x: f32[B, D]) -> f32[B, D]:\n        return x @ self.w\n"
         "m = L(jr.key(0), D=4)\nm(jnp.ones((2, 4)))\n"
         "try:\n    m(jnp.ones((2, 3)))\nexcept expex.ShapeError as e:\n    str(e)\n"

@@ -10,8 +10,7 @@ SOURCE = textwrap.dedent('''
     import expex
     from expex import f32
 
-    @expex.struct
-    class Pair[N]:
+    class Pair[N](expex.Struct):
         a: f32[N]
         b: f32[N]
 

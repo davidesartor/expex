@@ -79,8 +79,7 @@ print(safe_log(jnp.array([2.0, 0.0, -1.0])))
 # blocks is one `lax.scan`, and a model written for one example maps over a batch:
 
 # %%
-@expex.module
-class Block[D]:
+class Block[D](expex.Module):
     w: f32[D, D] = jax.nn.initializers.normal(0.1)
     b: f32[D] = 0.0
 
@@ -89,8 +88,7 @@ class Block[D]:
         return x + jax.nn.gelu(y)
 
 
-@expex.module
-class Stack[D]:
+class Stack[D](expex.Module):
     blocks: list[Block[D]]
 
     def __call__(self, x: f32[D]) -> f32[D]:
@@ -167,8 +165,7 @@ timed
 # failed, with that call and the path into it in red:
 
 # %%
-@expex.module
-class Probe[D]:
+class Probe[D](expex.Module):
     stack: Stack[D]
     w: f32[D] = 1.0
 

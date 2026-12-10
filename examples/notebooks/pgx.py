@@ -7,7 +7,7 @@
 # [`examples/pgx/connect_four.py`](../pgx/connect_four.py) and
 # [`examples/pgx/othello.py`](../pgx/othello.py). Pgx writes the rules as array programs (a flat
 # board, a table of all 69 four-in-a-row index tuples, `lax.cond`s over lambdas). The ports write
-# one game as one `@expex.struct` with plain Python: `board[row, col] = self.color`, a `while`
+# one game as one `expex.Struct` with plain Python: `board[row, col] = self.color`, a `while`
 # loop that walks from the new stone, `if self.terminated:`. A batch of games maps over the keys.
 #
 # This notebook plays random games, shows what expex reads from the annotations, checks every
