@@ -1,0 +1,566 @@
+<!-- The editor added to the diagram page (tools/diagram/_page.html) by dev/edit/page.py (page_html): a style sheet, the palette and the history,
+     and a script that draws the edit layer over the diagram (edges to drop modules on, ports to wire), the preview
+     of a proposed edit, and talks to the server. The three parts are separated by the BODY and SCRIPT markers. -->
+<style>
+  :root { --good: #1a7f37; --warn: #9a6700; }
+  :root[data-theme="dark"] { --good: #3fb950; --warn: #d29922; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --good: #3fb950; --warn: #d29922; } }
+  #palette { width: 210px; flex: none; border-right: 1px solid var(--border); background: var(--panel); display: flex;
+             flex-direction: column; min-height: 0; }
+  #palette h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 10px 12px 4px; }
+  #xe-search { margin: 0 10px 6px; font: inherit; font-size: 13px; padding: 4px 8px; border-radius: 6px; color: var(--fg);
+               background: var(--bg); border: 1px solid var(--border); }
+  #xe-list { overflow: auto; flex: 1; padding: 0 8px 10px; }
+  .xe-entry { border: 1px solid var(--border); background: var(--bg); border-radius: 6px; padding: 5px 8px; margin: 5px 0;
+              cursor: grab; user-select: none; touch-action: none; }
+  .xe-entry:hover { border-color: var(--accent); }
+  .xe-entry b { font-size: 13px; }
+  .xe-entry code { display: block; font: 11px/1.35 "JetBrains Mono", Menlo, Consolas, monospace; color: var(--muted);
+                   word-break: break-word; }
+  .xe-entry small { color: var(--muted); font-size: 11px; }
+  .xe-entry.ok { border-color: var(--good); } .xe-entry.maps { border-color: var(--warn); }
+  .xe-entry.bad { opacity: .45; }
+  #xe-ghost { position: fixed; z-index: 20; pointer-events: none; padding: 4px 10px; border-radius: 6px; font-size: 13px;
+              background: var(--accent); color: var(--bg); box-shadow: 0 4px 14px rgba(0,0,0,.25); }
+  #xe-status { font-size: 12px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--border); }
+  #xe-status.ok { color: var(--good); border-color: var(--good); } #xe-status.bad { color: var(--bad); border-color: var(--bad); }
+  #stage .xe-edge { fill: none; stroke: transparent; stroke-width: 12px; pointer-events: stroke; stroke-linecap: round; }
+  #stage .xe-edge:hover { stroke: var(--accent); stroke-opacity: .22; }
+  #stage .xe-edge.ok { stroke: var(--good); stroke-opacity: .35; } #stage .xe-edge.maps { stroke: var(--warn); stroke-opacity: .35; }
+  #stage .xe-edge.bad { stroke: var(--bad); stroke-opacity: .18; } #stage .xe-edge.hot { stroke-opacity: .7; }
+  #stage .xe-port { fill: var(--bg); stroke: var(--muted); stroke-width: 1.2px; cursor: crosshair; }
+  #stage .xe-port.out:hover, #stage .xe-port.in:hover { stroke: var(--accent); stroke-width: 2px; }
+  #stage .xe-port.ok { fill: var(--good); stroke: var(--good); } #stage .xe-port.maps { fill: var(--warn); stroke: var(--warn); }
+  #stage .xe-port.bad { fill: var(--bad); stroke: var(--bad); } #stage .xe-port.same { fill: var(--muted); }
+  #stage .xe-port.hot { stroke: var(--fg); stroke-width: 2.5px; }
+  #stage .xe-wire { fill: none; stroke: var(--accent); stroke-width: 1.6px; stroke-dasharray: 4 3; pointer-events: none; }
+  #stage g.nd.xe-ok > rect { stroke: var(--good) !important; stroke-width: 2.5px !important; }
+  #stage g.nd.xe-maps > rect { stroke: var(--warn) !important; stroke-width: 2.5px !important; }
+  #stage g.nd.xe-bad { opacity: .55; }
+  #stage g.nd.xe-ro > rect { stroke-dasharray: 3 2; }
+  aside { width: clamp(250px, 30vw, 400px); max-width: none; }
+  body.xe-nonav #palette, body.xe-noaside aside { display: none; }
+  header .hint { flex-basis: 100%; }
+  @media (max-width: 900px) { header .hint { display: none; } }
+  aside .xe-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+  aside .xe-actions input { font: inherit; font-size: 13px; padding: 2px 6px; width: 120px; color: var(--fg); background: var(--bg);
+                            border: 1px solid var(--border); border-radius: 6px; }
+  button.primary { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+  .xe-ro { color: var(--warn); font-size: 13px; }
+  .xe-refused { border: 1px solid var(--bad); border-radius: 6px; padding: 8px 10px; margin: 8px 0; }
+  .xe-refused h2 { color: var(--bad); }
+  table.xe-m { border-collapse: collapse; font-size: 12px; width: 100%; margin: 6px 0; }
+  table.xe-m td { border-top: 1px solid var(--border); padding: 3px 4px; vertical-align: top; }
+  table.xe-m td:first-child { color: var(--muted); white-space: nowrap; }
+  table.xe-m code { font: 11px/1.35 "JetBrains Mono", Menlo, monospace; }
+  ul.xe-checks { list-style: none; padding: 0; margin: 6px 0; font-size: 13px; }
+  ul.xe-checks li::before { content: "✓ "; color: var(--good); font-weight: 700; }
+  ul.xe-checks li.bad::before { content: "✗ "; color: var(--bad); }
+  pre.xe-diff { white-space: pre; font-size: 11.5px; }
+  pre.xe-diff .a { color: var(--good); } pre.xe-diff .d { color: var(--bad); } pre.xe-diff .h { color: var(--muted); }
+  .xe-notes { font-size: 12px; color: var(--muted); padding-left: 18px; }
+  .xe-busy { color: var(--muted); font-style: italic; }
+  /* the history of the edits applied in this session */
+  #xe-history { flex: none; max-height: 38%; overflow: auto; border-top: 1px solid var(--border); padding: 0 8px 8px; }
+  #xe-history ol { list-style: none; margin: 0; padding: 0; font-size: 12px; }
+  #xe-history li { display: flex; gap: 6px; align-items: baseline; padding: 3px 6px; border-radius: 5px; cursor: pointer; }
+  #xe-history li:hover { background: var(--bg); }
+  #xe-history li .n { color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
+  #xe-history li .w { flex: 1; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  #xe-history li .d { flex: none; font: 11px "JetBrains Mono", Menlo, monospace; }
+  #xe-history li .d .a { color: var(--good); } #xe-history li .d .r { color: var(--bad); }
+  #xe-history li.undone .w { color: var(--muted); text-decoration: line-through; }
+  #xe-history li.here { box-shadow: inset 2px 0 0 var(--accent); }
+  #xe-history .xe-warn { color: var(--warn); font-size: 12px; margin: 4px 6px; }
+  #xe-history .hint { margin: 2px 6px; }
+  header .xe-ur { padding: 3px 8px; }
+  header .xe-ur:disabled { opacity: .4; cursor: default; border-color: var(--border); }
+  /* the preview of a proposed edit: the edited graph, new and changed blocks marked */
+  #stage.xe-preview g.nd { opacity: .5; }
+  #stage.xe-preview g.nd.xe-new, #stage.xe-preview g.nd.xe-chg { opacity: 1; }
+  #stage g.nd.xe-new > rect, #stage g.nd.xe-new > circle, #stage g.nd.xe-new > ellipse { stroke: var(--good) !important; stroke-width: 3px !important; }
+  #stage g.nd.xe-chg > rect, #stage g.nd.xe-chg > circle, #stage g.nd.xe-chg > ellipse { stroke: var(--warn) !important; stroke-width: 3px !important; stroke-dasharray: 5 3; }
+  #xe-banner { position: absolute; left: 12px; top: 10px; right: 12px; display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center;
+               font-size: 12px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel);
+               box-shadow: 0 2px 10px rgba(0,0,0,.12); }
+  #xe-banner b { font-size: 13px; }
+  #xe-banner .k { display: inline-flex; align-items: center; gap: 5px; }
+  #xe-banner .k i { width: 14px; height: 10px; border-radius: 3px; border: 2px solid var(--good); display: inline-block; }
+  #xe-banner .k.c i { border: 2px dashed var(--warn); }
+  #xe-banner .rm { color: var(--bad); }
+  #xe-banner button { margin-left: auto; }
+  #xe-pvtoggle { font-size: 12px; }
+</style>
+<!--BODY-->
+  <nav id="palette">
+    <h3>Modules</h3>
+    <input id="xe-search" type="search" placeholder="Search modules and functions" aria-label="Search modules">
+    <div id="xe-list"></div>
+    <div id="xe-history"></div>
+  </nav>
+<!--SCRIPT-->
+<script>
+(() => {
+  const NS = "http://www.w3.org/2000/svg";
+  const $ = s => document.querySelector(s);
+  const list = $("#xe-list"), search = $("#xe-search");
+  let S = null, sel = null, drag = null, busy = false, last = null;
+  const bySvg = {};
+  const api = async (path, body) => {
+    const r = await fetch(path, body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : {});
+    return r.json();
+  };
+  const fname = p => p.split(/[\\/]/).pop();
+
+  // -- the header: the target, the proof's status; the diagram page's depth control does not apply
+  $("#depth").closest("label").hidden = true;
+  const hint = document.querySelector("header span.hint");
+  hint.textContent = "Drag a module onto an arrow to insert it · drag a block's ○ output to an input to rewire · click a block for its actions";
+  const tsel = document.createElement("select");
+  tsel.id = "xe-target"; tsel.title = "What to edit";
+  $("header h1").after(tsel);
+  const status = document.createElement("span");
+  status.id = "xe-status";
+  tsel.after(status);
+  const mk = (id, text, title) => { const b = document.createElement("button"); b.id = id; b.className = "xe-ur"; b.textContent = text; b.title = title; return b; };
+  const undoB = mk("xe-undo", "↶ Undo", "Undo the last edit applied here (Ctrl+Z)"), redoB = mk("xe-redo", "↷ Redo", "Redo (Ctrl+Shift+Z)");
+  status.after(undoB, redoB);
+  undoB.onclick = () => step("undo"); redoB.onclick = () => step("redo");
+  tsel.addEventListener("change", () => { sel = null; load(tsel.value); });
+
+  // -- the diagram page's functions, extended: every redraw gets the edit layer; clicks select
+  const baseShow = show;
+  let PV = null;  // the open proposal's preview: {svg, new, changed, removed, labels}
+  show = function (k, anchor) {
+    baseShow(k, anchor);
+    if (!anchor) fit();
+    stage.classList.toggle("xe-preview", k === "preview");
+    if (k === "preview") markPreview(); else decorate();
+  };
+  function fit() {  // the whole graph, as large as fits (the diagram page stops at 1.5x)
+    const svg = stage.querySelector("svg"), m = /viewBox="([^"]+)"/.exec(M.svgs[key] || "");
+    if (!svg || !m || !stage.clientWidth) return;
+    const [, , w, h] = m[1].split(/[ ,]+/).map(Number), W = stage.clientWidth, H = stage.clientHeight;
+    const s = Math.min(W * 0.94 / w, H * 0.8 / h, 2.4);
+    base = {x: (w - W / s) / 2, y: (h - H / s) / 2, w: W / s, h: H / s};
+    vb = {...base};
+    setViewBox();
+  }
+  details = i => { if (key === "preview") return; const n = Object.values(S ? S.nodes : {}).find(n => n.svg === "b" + i); if (n) select(n.id); };
+  intro = () => overview();
+  const baseDescribe = describe;
+  describe = g => {
+    if (key === "preview" && PV) {
+      const id = g.dataset.id, what = PV.new.includes(id) ? "new" : PV.changed.includes(id) ? "changed" : "unchanged";
+      return `${PV.labels[id] || ""}\n${what} in the proposed edit (preview: not written yet)`;
+    }
+    const n = S && bySvg[g.dataset.id];
+    if (!n) return baseDescribe(g);
+    const ins = n.slots.map(s => S.slots[s].type || "?").join(", ");
+    return [n.label, (ins ? ins + " → " : "") + (n.type || "?"), n.code || "", n.editable ? "click for its actions" : "read-only: " + n.why]
+      .filter(Boolean).join("\n");
+  };
+  stage.addEventListener("click", ev => {
+    if (moved || key === "preview") return;
+    const g = ev.target.closest && ev.target.closest("g.nd");
+    if (g && bySvg[g.dataset.id]) select(bySvg[g.dataset.id].id);
+  });
+
+  const flowFor = () => stage.clientHeight > stage.clientWidth ? "down" : "right";  // along the stage's long side
+  async function load(target) {
+    const flow = flowFor(), q = new URLSearchParams({flow});
+    if (target) q.set("target", target);
+    const st = await api("/api/state?" + q);
+    st.flow = flow;
+    if (st.fatal) { panel.innerHTML = `<div class="xe-refused"><h2>Cannot edit</h2><pre class="msg">${esc(st.fatal)}</pre></div>`; return; }
+    S = st;
+    for (const k of Object.keys(bySvg)) delete bySvg[k];
+    for (const n of Object.values(S.nodes)) bySvg[n.svg] = n;
+    Object.assign(M, S.M);
+    $("header h1").textContent = fname(S.file);
+    document.title = `${fname(S.file)}:${S.target} · expex edit`;
+    tsel.innerHTML = "";
+    for (const t of S.targets) tsel.add(new Option(t, t, false, t === S.target));
+    const m = S.metrics;
+    status.className = m.proved ? "ok" : "bad";
+    status.textContent = (m.proved ? "✓ proved" : "✗ not proved") + (m.count != null ? ` · ${m.count.toLocaleString()} parameters` : "");
+    status.title = m.report || "";
+    if (sel && !S.nodes[sel]) sel = null;
+    vb = null;
+    PV = null;
+    show(M.start);
+    palette();
+    history();
+    if (sel) select(sel); else overview();
+  }
+
+  // -- the palette
+  function palette() {
+    const q = search.value.trim().toLowerCase();
+    list.innerHTML = "";
+    for (const e of S.palette) {
+      if (q && !(e.ref + " " + e.sig + " " + e.module).toLowerCase().includes(q)) continue;
+      const d = document.createElement("div");
+      d.className = "xe-entry"; d.dataset.entry = e.id;
+      d.title = (e.doc ? e.doc + "\n" : "") + "drag onto an arrow to insert, onto a block to swap";
+      d.innerHTML = `<b>${esc(e.ref)}</b> <small>${e.kind === "fn" ? "function" : "module"}${e.module.startsWith("_expex_edit") ? "" : " · " + esc(e.module)}</small><code>${esc(e.sig)}</code>`;
+      d.addEventListener("pointerdown", ev => startEntry(ev, e));
+      list.append(d);
+    }
+    if (!list.children.length) list.innerHTML = `<p class="hint" style="padding:0 6px">No @expex.module, @expex.struct or @expex.fn ${q ? "matches" : "is importable here"}.</p>`;
+  }
+  search.addEventListener("input", palette);
+
+  // -- the edit layer: a wide invisible stroke over each edge, an output port per block, an input port per slot
+  function decorate() {
+    const svg = stage.querySelector("svg");
+    if (!S || !svg) return;
+    const layer = document.createElementNS(NS, "g");
+    layer.id = "xe-layer";
+    for (const e of S.edges) {
+      if (!e.pts.length) continue;
+      const p = document.createElementNS(NS, "path");
+      p.setAttribute("d", "M" + e.pts.map(q => q.join(",")).join(" L"));
+      p.setAttribute("class", "xe-edge");
+      p.dataset.edge = e.id;
+      p.addEventListener("mousemove", ev => tipAt(ev, edgeTip(e)));
+      p.addEventListener("mouseleave", () => { if (!drag) tip.hidden = true; });
+      layer.append(p);
+    }
+    for (const n of Object.values(S.nodes)) {
+      const g = stage.querySelector(`g.nd[data-id="${n.svg}"]`);
+      if (g && !n.editable) g.classList.add("xe-ro");
+      if (!n.rect) continue;
+      const [x, y, w, h] = n.rect, k = n.slots.length;
+      if (S.flow === "down") {  // outputs below, inputs along the top
+        if (n.kind !== "out") port(layer, x + w / 2, y + h + (n.kind === "in" ? 4 : 0), "out", {node: n.id});
+        const span = Math.max(w, 9 * k), left = x + w / 2 - span / 2;
+        n.slots.forEach((s, i) => port(layer, left + span * (i + 1) / (k + 1), y - (n.kind === "out" ? 4 : k > 1 && w < 20 ? 3 : 0), "in", {slot: s}));
+      } else {
+        if (n.kind !== "out") port(layer, x + w + (n.kind === "in" ? 4 : 0), y + h / 2, "out", {node: n.id});
+        const span = Math.max(h, 9 * k), top = y + h / 2 - span / 2;  // small nodes (a +): ports spread past them
+        n.slots.forEach((s, i) => port(layer, x - (n.kind === "out" ? 4 : k > 1 && h < 20 ? 3 : 0), top + span * (i + 1) / (k + 1), "in", {slot: s}));
+      }
+    }
+    svg.append(layer);
+    if (sel && S.nodes[sel]) { const g = stage.querySelector(`g.nd[data-id="${S.nodes[sel].svg}"]`); if (g) g.classList.add("sel"); }
+  }
+  function port(layer, x, y, kind, data) {
+    const c = document.createElementNS(NS, "circle");
+    c.setAttribute("cx", x); c.setAttribute("cy", y); c.setAttribute("r", 3.6);
+    c.setAttribute("class", "xe-port " + kind);
+    Object.assign(c.dataset, data);
+    if (kind === "out") c.addEventListener("pointerdown", ev => startWire(ev, data.node));
+    c.addEventListener("mousemove", ev => {
+      if (drag) return;
+      const t = kind === "out" ? `${S.nodes[data.node].label} → ${S.nodes[data.node].type || "?"}\ndrag to an input to rewire`
+        : `${slotName(data.slot)}: ${S.slots[data.slot].type || "?"}\n${S.slots[data.slot].code}`;
+      tipAt(ev, t);
+    });
+    c.addEventListener("mouseleave", () => { if (!drag) tip.hidden = true; });
+    layer.append(c);
+  }
+  function slotName(id) {
+    const s = S.slots[id], n = S.nodes[s.node];
+    return n.kind === "out" ? "the return value" : `${s.name.startsWith("arg") ? "input " + (+s.name.slice(3) + 1) : s.name} of ${n.label}`;
+  }
+  function edgeTip(e) {
+    const s = S.slots[e.slot], u = S.nodes[e.u], v = S.nodes[e.v];
+    const c = drag && drag.compat && drag.compat.edges && drag.compat.edges[e.id];
+    return `${u.label} → ${v.label}\n${e.type || "?"}` + (s.carried ? "\nfirst iteration only: later ones take the value the loop carries" : "") + (c ? `\n${c.status === "ok" ? "✓" : c.status === "maps" ? "↻" : "✗"} ${c.text}` : "\ndrop a module here to insert it");
+  }
+  function tipAt(ev, text) {
+    tip.textContent = text; tip.hidden = !text;
+    tip.style.left = Math.max(4, Math.min(ev.clientX + 14, innerWidth - tip.offsetWidth - 8)) + "px";
+    tip.style.top = Math.max(4, Math.min(ev.clientY + 14, innerHeight - tip.offsetHeight - 8)) + "px";
+  }
+
+  // -- dragging a module from the palette: edges and blocks light up by whether it fits
+  async function startEntry(ev, e) {
+    if (ev.button !== 0 || busy) return;
+    ev.preventDefault();
+    const ghost = document.createElement("div");
+    ghost.id = "xe-ghost"; ghost.textContent = e.ref;
+    document.body.append(ghost);
+    drag = {kind: "entry", entry: e, ghost, compat: null, x: ev.clientX, y: ev.clientY};
+    moveGhost(ev);
+    const c = await api("/api/check", {kind: "insert", entry: e.id});
+    if (!drag || drag.entry !== e) return;
+    drag.compat = c;
+    for (const p of stage.querySelectorAll(".xe-edge")) p.classList.add(((c.edges || {})[p.dataset.edge] || {}).status || "bad");
+    for (const [id, f] of Object.entries(c.nodes || {})) {
+      const g = stage.querySelector(`g.nd[data-id="${S.nodes[id].svg}"]`);
+      if (g && f.status !== "bad") g.classList.add("xe-" + f.status);
+    }
+    hover(drag.x, drag.y);
+  }
+  function moveGhost(ev) { if (drag && drag.ghost) { drag.ghost.style.left = ev.clientX + 14 + "px"; drag.ghost.style.top = ev.clientY - 34 + "px"; } }
+  function hit(x, y) {
+    const el = document.elementFromPoint(x, y);
+    if (!el || !stage.contains(el)) return {};
+    const edge = el.closest(".xe-edge"), g = el.closest("g.nd"), p = el.closest(".xe-port.in");
+    return {edge: edge && S.edges.find(e => e.id === edge.dataset.edge), edgeEl: edge, node: g && bySvg[g.dataset.id], slot: p && p.dataset.slot, portEl: p};
+  }
+  function hover(x, y) {
+    stage.querySelectorAll(".hot").forEach(el => el.classList.remove("hot"));
+    const h = hit(x, y), fake = {clientX: x, clientY: y};
+    if (drag.kind === "entry") {
+      if (h.edge) { h.edgeEl.classList.add("hot"); tipAt(fake, edgeTip(h.edge)); }
+      else if (h.node && drag.compat && drag.compat.nodes && drag.compat.nodes[h.node.id]) {
+        const f = drag.compat.nodes[h.node.id];
+        tipAt(fake, `swap ${h.node.label} for ${drag.entry.ref}\n${f.status === "bad" ? "✗" : f.status === "maps" ? "↻" : "✓"} ${f.text}`);
+      } else tip.hidden = true;
+    } else {
+      let slot = h.slot;
+      if (!slot && h.node && h.node.slots.length === 1) slot = h.node.slots[0];
+      drag.slot = slot;
+      const el = slot && stage.querySelector(`.xe-port.in[data-slot="${slot}"]`);
+      if (el) el.classList.add("hot");
+      const f = slot && drag.compat && drag.compat.slots[slot];
+      if (slot) tipAt(fake, slotName(slot) + (f ? `\n${f.status === "bad" ? "✗" : f.status === "maps" ? "↻" : f.status === "same" ? "=" : "✓"} ${f.text}` : ""));
+      else tip.hidden = true;
+      const svg = stage.querySelector("svg"), pt = svg.createSVGPoint();
+      pt.x = x; pt.y = y;
+      const q = pt.matrixTransform(svg.getScreenCTM().inverse());
+      drag.line.setAttribute("d", `M${drag.x0},${drag.y0} L${q.x},${q.y}`);
+    }
+  }
+  addEventListener("pointermove", ev => {
+    if (!drag) return;
+    drag.x = ev.clientX; drag.y = ev.clientY;
+    moveGhost(ev);
+    hover(ev.clientX, ev.clientY);
+  });
+  addEventListener("pointerup", async ev => {
+    if (!drag) return;
+    const d = drag, h = hit(ev.clientX, ev.clientY);
+    endDrag();
+    if (d.kind === "entry") {
+      if (h.edge) await propose({op: "insert", edge: h.edge.id, entry: d.entry.id});
+      else if (h.node && (h.node.kind === "call" || h.node.kind === "fn")) await propose({op: "swap", node: h.node.id, entry: d.entry.id});
+    } else if (d.slot) await propose({op: "rewire", source: d.from, slot: d.slot});
+  });
+  addEventListener("keydown", ev => {
+    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+    if ((ev.ctrlKey || ev.metaKey) && !typing && (ev.key.toLowerCase() === "z" || ev.key.toLowerCase() === "y")) {
+      ev.preventDefault();
+      step(ev.key.toLowerCase() === "y" || ev.shiftKey ? "redo" : "undo");
+      return;
+    }
+    if (ev.key === "Escape" && drag) endDrag();
+    if ((ev.key === "Delete" || ev.key === "Backspace") && sel && !typing) propose({op: "delete", node: sel});
+  });
+  function endDrag() {
+    if (!drag) return;
+    if (drag.ghost) drag.ghost.remove();
+    if (drag.line) drag.line.remove();
+    stage.querySelectorAll(".xe-edge, .xe-port").forEach(el => el.classList.remove("ok", "maps", "bad", "same", "hot", "unknown"));
+    stage.querySelectorAll("g.nd").forEach(g => g.classList.remove("xe-ok", "xe-maps", "xe-bad"));
+    tip.hidden = true;
+    drag = null;
+  }
+
+  // -- dragging a wire from an output port: inputs light up by whether the value fits
+  async function startWire(ev, from) {
+    if (ev.button !== 0 || busy) return;
+    ev.stopPropagation(); ev.preventDefault();
+    const c = ev.target, line = document.createElementNS(NS, "path");
+    line.setAttribute("class", "xe-wire");
+    $("#xe-layer").append(line);
+    drag = {kind: "wire", from, line, x0: +c.getAttribute("cx"), y0: +c.getAttribute("cy"), compat: null, x: ev.clientX, y: ev.clientY};
+    const r = await api("/api/check", {kind: "wire", from});
+    if (!drag || drag.from !== from) return;
+    drag.compat = r;
+    for (const p of stage.querySelectorAll(".xe-port.in")) p.classList.add((r.slots[p.dataset.slot] || {}).status || "unknown");
+    hover(drag.x, drag.y);
+  }
+
+  // -- proposals: the diff and the checks, then apply
+  async function propose(req) {
+    if (busy) return;
+    busy = true;
+    document.body.classList.remove("xe-noaside");  // the proposal is read and applied there
+    panel.innerHTML = `<p class="xe-busy">Checking the edit: importing the edited file and proving what it changes…</p>`;
+    try { last = await api("/api/propose", req); } finally { busy = false; }
+    proposal(last);
+  }
+  // the preview: the edited graph in place of the current one, its new and changed blocks marked
+  function ghost(p) {
+    PV = p.preview || null;
+    if (!PV) return;
+    M.svgs.preview = PV.svg;
+    vb = null;
+    show("preview");
+  }
+  function unghost() {
+    if (key !== "preview" && !PV) return;
+    PV = null; delete M.svgs.preview;
+    vb = null;
+    show(M.start);
+  }
+  function markPreview() {
+    if (!PV) return;
+    for (const [ids, cls] of [[PV.new, "xe-new"], [PV.changed, "xe-chg"]])
+      for (const id of ids) { const g = stage.querySelector(`g.nd[data-id="${id}"]`); if (g) g.classList.add(cls); }
+    const b = document.createElement("div");
+    b.id = "xe-banner";
+    const n = (k, cls, label) => k ? `<span class="k ${cls}"><i></i>${k} ${label}</span>` : "";
+    b.innerHTML = `<b>Preview</b><span class="hint">the graph after the edit, not written yet</span>`
+      + n(PV.new.length, "", "new") + n(PV.changed.length, "c", "changed")
+      + (PV.removed.length ? `<span class="rm">removed: ${PV.removed.map(esc).join(", ")}</span>` : "")
+      + `<button id="xe-pvtoggle" title="Show the graph as it is now">Show current</button>`;
+    stage.append(b);
+    b.querySelector("button").onclick = () => { const keep = PV; unghost(); PV = keep; pvButton(); };
+  }
+  function pvButton() {  // while the current graph is shown, a button in the panel brings the preview back
+    const box = $("#xe-pvback");
+    if (box) box.innerHTML = PV && key !== "preview" ? `<button id="xe-pvshow">Show preview</button>` : "";
+    const b = $("#xe-pvshow");
+    if (b) b.onclick = () => { ghost({preview: PV}); pvButton(); };
+  }
+  const fmt = x => x == null ? "–" : typeof x === "number" ? x.toLocaleString() : esc(x);
+  function metrics(b, a) {
+    const row = (name, f) => `<tr><td>${name}</td><td>${f(b)}${a ? ` → <b>${f(a)}</b>` : ""}</td></tr>`;
+    const sizes = Object.entries((a || b).sizes || {}).map(([k, v]) => `${k}=${v}`).join(" ");
+    return `<table class="xe-m">` + row("proof", m => m.proved ? "proved" : m.proved === false ? "fails" : "–")
+      + row("parameters", m => fmt(m.count)) + row("formula", m => `<code>${fmt(m.params)}</code>`)
+      + row("FLOPs", m => `<code>${fmt(m.flops)}</code>`) + `<tr><td>at</td><td class="hint">${esc(sizes)}</td></tr></table>`;
+  }
+  function diffHtml(d) {
+    return d.split("\n").map(l => `<span class="${l.startsWith("@@") || l.startsWith("---") || l.startsWith("+++") ? "h" : l[0] === "+" ? "a" : l[0] === "-" ? "d" : ""}">${esc(l)}</span>`).join("\n");
+  }
+  const checksHtml = p => (p.checks || []).map(c => `<li class="${c.ok ? "" : "bad"}" title="${esc(c.detail)}">${esc(c.name)}${c.ok || !c.detail ? "" : `<pre class="msg">${esc(c.detail)}</pre>`}</li>`).join("");
+  const notesHtml = p => (p.notes || []).length ? `<ul class="xe-notes">${p.notes.map(n => `<li>${esc(n)}</li>`).join("")}</ul>` : "";
+  function proposal(p) {
+    const checks = checksHtml(p), notes = notesHtml(p);
+    if (!p.ok) {
+      panel.innerHTML = `<div class="xe-refused" id="xe-refused"><h2>✗ Refused: ${esc(p.op)}</h2>${p.what ? `<p>${esc(p.what)}</p>` : ""}`
+        + `<pre class="msg">${esc(p.reason)}</pre>${checks ? `<ul class="xe-checks">${checks}</ul>` : ""}</div>`
+        + (p.diff ? `<p class="hint">The edit it would have made (not written)${p.preview ? ", drawn on the left" : ""}:</p><pre class="xe-diff">${diffHtml(p.diff)}</pre>` : "")
+        + `<p class="hint">Nothing was written.</p><div class="xe-actions"><button id="xe-back">Back</button></div>`;
+      $("#xe-back").onclick = back;
+      if (p.diff) ghost(p);
+      return;
+    }
+    panel.innerHTML = `<h2>Proposed: ${esc(p.what)}</h2><ul class="xe-checks">${checks}</ul>${notes}`
+      + metrics(p.before, p.after)
+      + `<div class="xe-actions"><button class="primary" id="xe-apply">Apply to ${esc(fname(S.file))}</button><button id="xe-discard">Discard</button><span id="xe-pvback"></span></div>`
+      + `<pre class="xe-diff" id="xe-diffbox">${diffHtml(p.diff)}</pre>`
+      + (p.seconds != null ? `<p class="hint">Checked in ${p.seconds.toFixed(2)} s.</p>` : "");
+    $("#xe-apply").onclick = apply;
+    $("#xe-discard").onclick = back;
+    ghost(p);
+  }
+  function back() { unghost(); sel && S.nodes[sel] ? select(sel) : overview(); }
+  async function apply() {
+    PV = null;
+    const r = await api("/api/apply", {token: last.token});
+    if (!r.ok) {
+      panel.innerHTML = `<div class="xe-refused" id="xe-refused"><h2>✗ Not applied</h2><pre class="msg">${esc(r.reason)}</pre></div>`
+        + `<p class="hint">The file on disk was left as it is. The graph below is reloaded from it.</p>`;
+      const keep = panel.innerHTML;
+      await load(S.target);
+      panel.innerHTML = keep;
+      return;
+    }
+    sel = null;
+    await load(S.target);
+    panel.innerHTML = `<h2>✓ Applied: ${esc(r.what)}</h2><p class="muted">The file was written, read back, and the graph redrawn from it.</p>`
+      + metrics(r.before, r.after) + `<pre class="msg">${esc(r.after.report || "")}</pre>`;
+  }
+
+  // -- undo and redo: the inverse diff of an applied edit (or the edit again), checked like an edit
+  async function step(kind) {
+    if (busy || drag || !S) return;
+    const h = S.history;
+    if (kind === "undo" ? !h.position : h.position >= h.steps.length) return;
+    busy = true; PV = null;
+    panel.innerHTML = `<p class="xe-busy">${kind === "undo" ? "Undoing" : "Redoing"}: checking that the file is as the editor left it, then importing and proving the result…</p>`;
+    let r;
+    try { r = await api("/api/" + kind, {}); } finally { busy = false; }
+    sel = null;
+    await load(S.target);
+    const verb = kind === "undo" ? "Undone" : "Redone";
+    if (!r.ok) {
+      panel.innerHTML = `<div class="xe-refused" id="xe-refused"><h2>✗ Not ${verb.toLowerCase()}</h2>${r.what ? `<p>${esc(r.what)}</p>` : ""}<pre class="msg">${esc(r.reason)}</pre>`
+        + (r.checks && r.checks.length ? `<ul class="xe-checks">${checksHtml(r)}</ul>` : "") + `</div><p class="hint">Nothing was written.</p>`;
+      return;
+    }
+    panel.innerHTML = `<h2>${kind === "undo" ? "↶" : "↷"} ${verb}: ${esc(r.what.replace(/^(undo|redo) /, ""))}</h2><ul class="xe-checks">${checksHtml(r)}</ul>${notesHtml(r)}`
+      + metrics(r.before, r.after) + `<pre class="xe-diff">${diffHtml(r.diff)}</pre>`;
+  }
+  function history() {
+    const h = S.history, box = $("#xe-history");
+    undoB.disabled = !h.undo; redoB.disabled = !h.redo;
+    const at = h.steps[h.position - 1], next = h.steps[h.position];
+    undoB.title = at ? `Undo: ${at.what} (Ctrl+Z)` : "Nothing to undo"; redoB.title = next ? `Redo: ${next.what} (Ctrl+Shift+Z)` : "Nothing to redo";
+    const items = h.steps.map((s, i) => `<li data-i="${i}" class="${i >= h.position ? "undone" : ""}${i === h.position - 1 ? " here" : ""}" title="${esc(s.diff)}">`
+      + `<span class="n">${i + 1}</span><span class="w">${esc(s.what)}</span><span class="d"><span class="a">+${s.added}</span> <span class="r">−${s.removed}</span></span></li>`).join("");
+    box.innerHTML = `<h3>History</h3>` + (h.changed ? `<p class="xe-warn">${esc(fname(S.file))} changed outside the editor: undo and redo are off until it is back as the editor left it.</p>` : "")
+      + (items ? `<ol>${items}</ol>` : `<p class="hint">Edits you apply are listed here; Ctrl+Z undoes them.</p>`);
+    box.querySelectorAll("li").forEach(li => li.onclick = () => {
+      const s = h.steps[+li.dataset.i];
+      unghost();
+      panel.innerHTML = `<h2>${+li.dataset.i + 1}. ${esc(s.what)}</h2><p class="muted">${+li.dataset.i < h.position ? "applied" : "undone"} · ${new Date(s.at * 1000).toLocaleTimeString()}</p><pre class="xe-diff">${diffHtml(s.diff)}</pre>`;
+    });
+  }
+
+  // -- the side panel: the target, or the selected block and what can be done to it
+  function overview() {
+    if (!S) return;
+    const ed = S.regions.filter(r => r.editable), ro = S.regions.filter(r => !r.editable);
+    const regions = (ed.length ? `<p class="hint">The blocks inside ${ed.length > 1 ? "the loops" : "the loop"} (${ed.map(r => esc(r.label)).join(", ")}: a panel, or one block drawn stacked) are edited like the others; an edit there runs on every iteration.</p>` : "")
+      + ro.map(r => `<p class="xe-ro">Read-only: ${esc(r.why)}.</p>`).join("");
+    panel.innerHTML = `<h2>${esc(S.target)}</h2><p class="muted">${esc(S.file)}</p>`
+      + `<p>Every edit here is an edit of the source: you see the diff, the checks and a preview first, and it is written only when you apply it.</p>${regions}`
+      + (S.error ? `<div class="xe-refused"><pre class="msg">${esc(S.error)}</pre></div>` : "")
+      + (S.notes.length ? `<ul class="xe-notes">${S.notes.map(n => `<li>${esc(n)}</li>`).join("")}</ul>` : "")
+      + metrics(S.metrics) + `<pre class="msg">${esc(S.metrics.report || "")}</pre>`;
+  }
+  function select(id) {
+    if (key === "preview") unghost();
+    sel = id;
+    const n = S.nodes[id];
+    stage.querySelectorAll("g.sel").forEach(g => g.classList.remove("sel"));
+    const g = stage.querySelector(`g.nd[data-id="${n.svg}"]`);
+    if (g) g.classList.add("sel");
+    const ins = n.slots.map(s => `${esc(S.slots[s].name)}: ${esc(S.slots[s].type || "?")}`).join(", ");
+    let html = `<h2>${esc(n.label)}</h2><p class="muted">${n.line ? "line " + n.line + " · " : ""}${ins ? ins + " → " : ""}${esc(n.type || "?")}</p>`
+      + (n.code ? `<pre>${esc(n.code)}</pre>` : "");
+    if (!n.editable) html += `<p class="xe-ro">Read-only: ${esc(n.why)}</p>`;
+    else {
+      const acts = [];
+      if (n.kind === "call" || n.kind === "fn") acts.push(`<button id="xe-del">Delete</button>`, `<button id="xe-res">Wrap in a residual</button>`);
+      if (n.kind === "op" && n.label === "+") acts.push(`<button id="xe-del">Remove this residual add</button>`);
+      if (n.field) acts.push(`<input id="xe-name" value="${esc(n.field)}" aria-label="Field name"><button id="xe-ren">Rename</button>`);
+      html += acts.length ? `<div class="xe-actions">${acts.join("")}</div>` : `<p class="hint">Wire its output elsewhere by dragging from its ○ port.</p>`;
+      if (n.kind === "call" || n.kind === "fn") html += `<p class="hint">Swap: drag a module from the palette onto this block. Compatible ones are outlined in the palette.</p>`;
+    }
+    panel.innerHTML = html;
+    const on = (s, f) => { const b = $(s); if (b) b.onclick = f; };
+    on("#xe-del", () => propose({op: "delete", node: id}));
+    on("#xe-res", () => propose({op: "residual", node: id}));
+    on("#xe-ren", () => propose({op: "rename", node: id, name: $("#xe-name").value.trim()}));
+    list.querySelectorAll(".xe-entry").forEach(d => d.classList.remove("ok", "maps", "bad"));
+    if (n.editable && (n.kind === "call" || n.kind === "fn")) api("/api/check", {kind: "swap", node: id}).then(r => {
+      if (sel !== id) return;
+      list.querySelectorAll(".xe-entry").forEach(d => { const f = r.entries[d.dataset.entry]; if (f) { d.classList.add(f.status); d.title = f.text; } });
+    });
+  }
+
+  // -- the graph runs along the stage's long side; the side panels fold away to give it room
+  const relayout = () => { if (S && !busy && !drag && !PV) { if (flowFor() !== S.flow) load(S.target); else show(key); } };
+  let turning = null;
+  addEventListener("resize", () => { clearTimeout(turning); turning = setTimeout(relayout, 300); });
+  const folds = [["xe-nonav", "◧ Modules", "Show or hide the modules"], ["xe-noaside", "Details ◨", "Show or hide the details"]].map(([cls, text, title]) => {
+    const b = mk(cls, text, title);
+    if (localStorage.getItem("expex-edit-" + cls) === "true") document.body.classList.add(cls);
+    b.onclick = () => { localStorage.setItem("expex-edit-" + cls, document.body.classList.toggle(cls)); relayout(); };
+    return b;
+  });
+  redoB.after(...folds);
+
+  window.expexEdit = {state: () => S, load, preview: () => PV, step};  // for scripts driving the page (tests, screenshots)
+  load();
+})();
+</script>
