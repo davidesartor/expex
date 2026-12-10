@@ -38,7 +38,10 @@ from .state.io import load, save
 from .state.masking import mask
 from .state.sharding import shard
 from . import random, tools, types  # isort: skip
+from .porting.annotate import annotate as _annotate
 from .tools import debug
+
+tools.annotate = _annotate  # expex.tools.annotate: the porting layer sits above tools/
 
 __all__ = [
     # decorate
