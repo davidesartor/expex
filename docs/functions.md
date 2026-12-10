@@ -531,6 +531,36 @@ def example[*Batch, H, W, Rows: Literal[6], Cols: Literal[7]](   # Rows, Cols: s
 | Stacked | `Batch[Transition, T, N]`: a `Transition` whose arrays all have leading axes `T, N` |
 | Plain values | `int`, `float`, `bool`, `str`, `Literal`, enums, callables, config classes |
 
+The grammar of an array annotation:
+
+```text
+array = dtype | dtype "[" axis ("," axis)* "]"
+axis  = size | "*" NAME | "..." | "Any"
+size  = NAME | INT | "Literal[" INT "]" | "self." NAME
+      | size ("+" | "-" | "*" | "//" | "%") size | "(" size ")"
+```
+
+A `NAME` is a type parameter, a `Dim` class, an int parameter of the function
+or a size the body defines. Nothing else is size arithmetic: `/`, `**`, `and`,
+`or`, `not`, a comparison or a conditional in an array annotation is an error
+when the function is defined ([EX403](errors.md#ex403)), because Python would
+evaluate it before expex reads the annotation. A size defined in the body's
+leading assignments (`K = D // H`) also takes `**`, `max(a, b)`, `min(a, b)`
+and a unary minus, and a leading `assert` is one comparison of two sizes
+(`== != >= <= > <`), or several joined by `and`.
+
+What expex read is available as data, for tools built on the annotations:
+
+```python
+e = expex.tools.explain(example)
+print(e.shapes["img"], "->", e.shapes["return"])   # f32[*Batch, H, W, RGB] -> f32[*Batch, H]
+print(e.sizes)         # {'*Batch': None, 'H': None, 'W': None, 'Rows': 6, 'Cols': 7}
+print(e.constraints)   # (): no leading assert
+```
+
+`sizes` gives None for a size a call binds, the value of a fixed one and the
+expression of one the body defines (`{"K": "D // H"}`).
+
 ---
 
 [Contents](README.md) · [Modules →](modules.md)

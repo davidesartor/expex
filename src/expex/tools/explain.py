@@ -14,8 +14,10 @@ import functools
 import inspect
 import linecache
 import textwrap
+import typing
 from typing import Any
 
+from ..core.annotations import sym
 from ..core.annotations.errors import coded
 from ..core.function import BoundFn, Fn, config, unwrap
 from .prove import Report
@@ -34,6 +36,34 @@ class Explain:
     def signature(self) -> str:
         """The signature as expex reads it: ``attend[B, T, D](q: f32[B, T, D], ...) -> f32[B, T, T]``."""
         return self.fn.signature
+
+    @property
+    def shapes(self) -> dict[str, str]:
+        """Each checked parameter, and ``"return"``, as expex reads its annotation: ``{"q": "f32[B, T, D]"}``."""
+        f = self.fn
+        out = {name: str(p.spec) for name, p in f.params.items() if p.spec.leafy}
+        if f.ret.leafy:
+            out["return"] = str(f.ret)
+        return out
+
+    @property
+    def sizes(self) -> dict[str, int | str | None]:
+        """Each size declared: its value if fixed (``R: Literal[6]``), its expression if the body defines it (``K = D // H``), else None.
+
+        A method lists its class's sizes first; ``*B`` is any number of axes.
+        """
+        f = self.fn
+        owner = getattr(f, "_owner_cls", None)
+        out: dict[str, int | str | None] = {}
+        for tp in (*getattr(owner, "__type_params__", ()), *getattr(f.raw, "__type_params__", ())):
+            star = "*" if isinstance(tp, typing.TypeVarTuple) else ""
+            out[star + tp.__name__] = getattr(sym.fixed_param(tp), "size", None)
+        return {**out, **{name: e.src for name, e in f.defs.items()}}
+
+    @property
+    def constraints(self) -> tuple[str, ...]:
+        """The leading asserts on sizes, as written: ``("T >= 2",)``."""
+        return tuple(w.src for w in self.fn.where)
 
     @property
     def location(self) -> str:

@@ -580,6 +580,26 @@ def test_explain():
         return x[1:]
 
     assert "where T >= 2" in str(expex.tools.explain(diff))
+    assert expex.tools.explain(diff).constraints == ("T >= 2",)
+    assert expex.tools.explain(pad).shapes == {"x": "f32[B, T]", "return": "f32[B, T + 1]"}
+    assert expex.tools.explain(pad).sizes == {"B": None, "T": None}
+
+    @fn
+    def split[*B, D, R: Literal[2]](x: f32[*B, D], heads: int) -> f32[*B, heads, K, R]:
+        K = D // heads
+        return jnp.zeros((*x.shape[:-1], heads, K, R))
+
+    assert expex.tools.explain(split).sizes == {"*B": None, "D": None, "R": 2, "K": "D // heads"}
+
+    class Scale[D](expex.Struct):
+        w: f32[D]
+
+        @fn
+        def __call__[T](self, x: f32[T, D]) -> f32[T, D]:
+            return x * self.w
+
+    assert expex.tools.explain(Scale.__call__).sizes == {"D": None, "T": None}
+    assert expex.tools.explain(Scale.__call__).shapes["x"] == "f32[T, D]"
     assert expex.tools.explain(fn(jit=True, donate="x")(diff)).options["donate"] == ("x",)
 
 

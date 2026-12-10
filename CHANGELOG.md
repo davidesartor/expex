@@ -153,7 +153,9 @@ JAX 0.12.
 - `expex.tools.explain(f)`: the signature with its sizes (and the sizes defined and
   constrained in the body), the options in effect, how each statement was staged, the
   passes on and those that fired, and the prover's result; `.source` is the code that
-  runs once the control flow is converted.
+  runs once the control flow is converted. What expex read from the annotations is
+  data: `.shapes` (`{"q": "f32[B, T, D]"}`), `.sizes` (free, fixed or derived) and
+  `.constraints`; the grammar of an annotation is written down in `docs/functions.md`.
 - `expex.tools.display(x)` shows any pytree with statistics, NaN counts and annotation
   mismatches, in a notebook or as text; structs show their sizes in treescope, and
   errors, proofs and costs have notebook displays.

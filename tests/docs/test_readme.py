@@ -96,6 +96,7 @@ def test_guide_blocks_run(tmp_path, capsys, monkeypatch):
     assert "def attend_jax[B, T, S, D, A](q: f32[B, T, D], k: f32[B, S, D], v: f32[B, S, A])" in out
     assert "lookup(tokens: Int[batch, seq], table: Float[vocab, d]) -> Float[batch, seq, d]" in out  # jaxtyping
     assert "EX101 expected dtype Int, got f32." in out
+    assert "f32[*Batch, H, W, RGB] -> f32[*Batch, H]\n{'*Batch': None, 'H': None, 'W': None, 'Rows': 6, 'Cols': 7}\n()" in out
     assert type(ns["grads"]).__name__ == "Stack" and ns["y"].shape == (4, 16)
     # functions.md: the plain JAX versions compute the same as the expex ones
     w, xs = jr.normal(jr.key(0), (3, 3)) * 0.3, jr.normal(jr.key(1), (6, 3))
