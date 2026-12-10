@@ -34,7 +34,7 @@ def tf():
 
 @pytest.fixture(scope="module")
 def tf_model(tf):
-    return tf.Transformer(jr.key(0), Vocab=50, D=32, F=64, blocks=4)
+    return tf.Transformer.build(jr.key(0), Vocab=50, D=32, F=64, blocks=4)
 
 
 @pytest.fixture(scope="module")
@@ -110,7 +110,7 @@ def test_class_and_sizes(tf, tf_summary, tf_model):
 
 
 def test_static_fields_differ_from_defaults(tf):
-    model = tf.Transformer(jr.key(0), Vocab=50, D=32, F=64, blocks=2, heads=8)
+    model = tf.Transformer.build(jr.key(0), Vocab=50, D=32, F=64, blocks=2, heads=8)
     s = summary(model, T=16)
     attn = by_path(s)["blocks[*].attn"]
     assert attn.flops == expex.tools.cost(model.blocks[0].attn.__call__).flops  # the instance's, in T
@@ -154,7 +154,7 @@ class Net[D, F](expex.Module):
 
 
 def test_renamed_sizes_and_plain_lists():
-    model = Net(jr.key(0), D=3, F=5, gains=[jnp.ones(3), jnp.ones(3)])
+    model = Net.build(jr.key(0), D=3, F=5, gains=[jnp.ones(3), jnp.ones(3)])
     s = summary(model)
     rows = by_path(s)
     assert list(rows) == ["up", "up.w", "up.b", "down", "down.w", "down.b", "gains[*]"]  # extra is None
@@ -203,13 +203,13 @@ class _Block[D](expex.Module):
 def test_a_batch_of_models():
     # built with jax.vmap: every field has a leading axis [5]. The internal Mismatch
     # ("expected 2 axes, got 3") used to leak out of expex.tools.summary.
-    batch = jax.vmap(lambda k: _Block(k, D=4))(jr.split(jr.key(0), 5))
+    batch = jax.vmap(lambda k: _Block.build(k, D=4))(jr.split(jr.key(0), 5))
     s = summary(batch)
     assert s.batch == (5,) and s.sizes == {"D": 4} and s.total.params == 20  # one element
     assert str(s).startswith("_Block × [5]   (D=4)")
     assert "the batch holds 5 × 20 = 100 parameters" in str(s)
     assert "× [5]" in s._repr_html_()
-    assert summary(_Block(jr.key(0), D=4)).batch == ()
+    assert summary(_Block.build(jr.key(0), D=4)).batch == ()
     with pytest.raises(expex.ShapeError) as e:  # not a batch: extra axes differ between fields
         summary(_Block(jnp.ones((4, 4)), jnp.ones(4)).replace(b=jnp.ones((2, 3))))
     assert e.value.code == "EX101" and "declared  _Block.b: f32[D]" in str(e.value)

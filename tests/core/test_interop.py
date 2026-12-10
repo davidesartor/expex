@@ -129,7 +129,7 @@ def test_plain_class_without_array_annotations_is_unchanged():
 
 
 def test_bound_method_is_a_pytree():
-    m = Layer(jr.key(0), D=3)
+    m = Layer.build(jr.key(0), D=3)
     assert [a.shape for a in jax.tree.leaves(m.__call__)] == [(3, 3), (3,), (3,)]
     traces = []
 
@@ -139,7 +139,7 @@ def test_bound_method_is_a_pytree():
         return f(x)
 
     run(m.__call__, jnp.ones(3))
-    run(Layer(jr.key(1), D=3).__call__, jnp.ones(3))  # another model: the same program
+    run(Layer.build(jr.key(1), D=3).__call__, jnp.ones(3))  # another model: the same program
     assert len(traces) == 1
     g = jax.grad(lambda f: f(jnp.ones(3)).sum())(m.__call__)
     assert type(g.obj) is Layer and g.obj.w.shape == (3, 3)
@@ -190,14 +190,14 @@ class Deep[D, L](expex.Module):
 
 
 def test_mask():
-    net = Net(jr.key(0), D=4, layers=3)
+    net = Net.build(jr.key(0), D=4, layers=3)
     seen = []
     m = expex.mask(net, lambda path, spec: seen.append((path, str(spec), spec.ndim)) or spec.ndim >= 2)
     assert type(m) is Net and m.layers[1] == Layer(True, False, False)
     assert seen[:3] == [("layers[0].w", "f32[D, D]", 2), ("layers[0].b", "f32[D]", 1), ("layers[0].scale", "f32[D]", 1)]
-    ensemble = jax.vmap(lambda k: Net(k, D=4, layers=2))(jr.split(jr.key(1), 3))  # axes no annotation declares
+    ensemble = jax.vmap(lambda k: Net.build(k, D=4, layers=2))(jr.split(jr.key(1), 3))  # axes no annotation declares
     assert expex.mask(ensemble, lambda p, s: s.ndim >= 2).layers[0] == Layer(True, False, False)
-    deep = Deep(jr.key(0), D=4, L=2)  # Batch[...] declares the layer axis
+    deep = Deep.build(jr.key(0), D=4, L=2)  # Batch[...] declares the layer axis
     assert expex.mask(deep, lambda p, s: s.ndim >= 3).layers == Layer(True, False, False)
     tree = (net, {"count": jnp.zeros(()), "table": WithTable(jnp.eye(4), jnp.ones(4))})
     out = expex.mask(tree, lambda p, s: True)
@@ -286,7 +286,7 @@ def test_equinox_and_structs_nested(tmp_path):
         w: f32[D, D]
 
         def __init__(self, key: Any, d: int):
-            self.norm, self.w = Norm(key, D=d), jnp.eye(d)
+            self.norm, self.w = Norm.build(key, D=d), jnp.eye(d)
 
         @expex.fn
         def __call__(self, x: f32[D]) -> f32[D]:
@@ -304,7 +304,7 @@ def test_equinox_and_structs_nested(tmp_path):
     expex.save(o, tmp_path / "o.npz")
     back = expex.load(Outer, tmp_path / "o.npz")  # built from the annotations, without __init__
     assert type(back) is Outer and jnp.allclose(back(jnp.arange(4.0)), o(jnp.arange(4.0)))
-    h = Head(jr.key(0), D=4, out=eqx.nn.Linear(4, 6, key=jr.key(1)))
+    h = Head.build(jr.key(0), D=4, out=eqx.nn.Linear(4, 6, key=jr.key(1)))
     assert h(jnp.ones((2, 4))).shape == (2, 6)
     assert eqx.filter_jit(lambda h, x: h(x))(h, jnp.ones(4)).shape == (6,)
     assert eqx.filter_grad(lambda h: h(jnp.ones(4)).sum())(h).out.weight.shape == (6, 4)
@@ -469,7 +469,7 @@ def test_linen_functions():
 
 def test_optax_masks_and_freezing():
     optax = pytest.importorskip("optax")
-    net = Net(jr.key(0), D=4, layers=3)
+    net = Net.build(jr.key(0), D=4, layers=3)
     x = jnp.ones((2, 4))
 
     def step(tx: Any, net: Any) -> Any:
@@ -498,7 +498,7 @@ def test_orbax_checkpoints(tmp_path):
     tx = optax.adamw(1e-3)
 
     def fresh() -> Any:
-        net = Net(jr.key(0), D=4, layers=2)
+        net = Net.build(jr.key(0), D=4, layers=2)
         return {"net": net, "opt": tx.init(net)}
 
     state = fresh()
@@ -515,6 +515,6 @@ def test_orbax_checkpoints(tmp_path):
     target = jax.tree.map(lambda a, s: jax.ShapeDtypeStruct(a.shape, a.dtype, sharding=s), abstract, placed)
     back = ckpt.restore(tmp_path / "1", target)
     assert back["opt"][0].mu.layers[0].w.sharding == placed["net"].layers[0].w
-    wrong = jax.eval_shape(lambda: Net(jr.key(0), D=8, layers=2))
+    wrong = jax.eval_shape(lambda: Net.build(jr.key(0), D=8, layers=2))
     with pytest.raises(ValueError, match="not compatible with the stored shape"):
         ckpt.restore(tmp_path / "1", {"net": wrong, "opt": abstract["opt"]})

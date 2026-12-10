@@ -255,7 +255,7 @@ def test_an_int_field_annotated_with_a_size_is_that_size():
             return expex.rearrange(y, to=(H, T, K))
 
     for given, heads, k in (({"K": 4}, 2, 4), ({"heads": 4, "K": 2}, 4, 2), ({"H": 4, "K": 2}, 4, 2)):
-        m = Attention(jr.key(0), **given)
+        m = Attention.build(jr.key(0), **given)
         assert (m.heads, m.sizes) == (heads, {"H": heads, "K": k})
         assert m(jnp.ones((3, 8))).shape == (heads, 3, k)
     assert dataclasses.replace(m, heads=2)(jnp.ones((3, 8))).shape == (2, 3, 4)  # K follows
@@ -271,11 +271,11 @@ def test_a_field_size_and_an_assert_give_the_remaining_size():
             y: f32[T, D] = x @ self.wq
             return expex.rearrange(y, to=(H, T, K))
 
-    m = Attention(jr.key(0), D=8)
+    m = Attention.build(jr.key(0), D=8)
     assert m(jnp.ones((3, 8))).shape == (2, 3, 4)
-    assert Attention(jr.key(0), D=8, heads=4)(jnp.ones((3, 8))).shape == (4, 3, 2)
+    assert Attention.build(jr.key(0), D=8, heads=4)(jnp.ones((3, 8))).shape == (4, 3, 2)
     with pytest.raises(ShapeError, match=r"no size of K makes the constraint `D == H \* K` hold \(D=7, H=2\)"):
-        Attention(jr.key(0), D=7)(jnp.ones((3, 7)))
+        Attention.build(jr.key(0), D=7)(jnp.ones((3, 7)))
     assert expex.tools.prove(m.__call__).ok
 
 
@@ -296,7 +296,7 @@ def test_assigning_into_a_model_inside_fn_gives_a_new_model():
         net.scale *= 2.0
         return net
 
-    net = Net(jr.key(0), D=3, layers=2)
+    net = Net.build(jr.key(0), D=3, layers=2)
     for f in (edit, jax.jit(edit)):
         new = f(net, jnp.zeros((3, 3)))
         assert jnp.array_equal(new.layers[0].w, jnp.zeros((3, 3)).at[0, 0].set(5.0))
@@ -328,7 +328,7 @@ def test_a_struct_is_a_record_and_a_module_adds_construction():
             return state.replace(h=self.w @ state.h, steps=state.steps + 1)
 
     state = State(jnp.ones(3))
-    cell = Cell(jr.key(0), D=3)
+    cell = Cell.build(jr.key(0), D=3)
     assert jax.jit(lambda c, s: c(s))(cell, state).steps == 1 and state.advance(jnp.ones(3)).shape == (3,)
     assert jax.tree.leaves(state)[0].shape == (3,) and hasattr(cell, "vectorize") and not hasattr(state, "vectorize")
     with pytest.raises(ShapeError):
@@ -355,7 +355,7 @@ def test_assigning_into_self_returns_the_new_module():
             self.h = x
             return self
 
-    cell, x = Cell(jr.key(0), D=3), jnp.ones(3)
+    cell, x = Cell.build(jr.key(0), D=3), jnp.ones(3)
     for call in (lambda c, x: c(x), jax.jit(lambda c, x: c(x))):
         new, y = call(cell, x)
         assert type(new) is Cell and jnp.array_equal(new.h, y) and y.any() and not cell.h.any()
@@ -420,7 +420,7 @@ def test_calling_a_stateful_module_rebinds_it():
         net.cell.reset()
         return net, a, b
 
-    cell, xs = Cell(jr.key(0), D=3), jnp.ones((4, 3))
+    cell, xs = Cell.build(jr.key(0), D=3), jnp.ones((4, 3))
     h, want = cell.h, []
     for x in xs:
         h = jnp.tanh(cell.w @ h + x)

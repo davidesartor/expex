@@ -84,7 +84,7 @@ and runs it, and adds the measured time and XLA's memory figures. Any function w
 `jax.grad` of one too, to see the backward pass:
 
 ```python
-wide = Stack(jr.key(0), D=256, blocks=24)
+wide = Stack.build(jr.key(0), D=256, blocks=24)
 measured = expex.debug.profile(wide.__call__, jnp.ones((64, 256)))
 print(measured)
 measured.time["run"], measured.memory["temporaries"]   # seconds (the median of 5 runs), bytes
@@ -217,7 +217,7 @@ class Probe[D](expex.Module):
     def __call__[B](self, x: f32[B, D]) -> f32[B]:
         return self.stack(x[:, 1:]) @ self.w     # a bug: x loses a feature
 
-probe = Probe(jr.key(1), D=16, blocks=2)
+probe = Probe.build(jr.key(1), D=16, blocks=2)
 try:
     probe(jnp.ones((4, 16)))
 except expex.ShapeError as e:

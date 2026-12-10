@@ -57,7 +57,7 @@ print(expex.debug.shapes(vit.Attention.__call__))
 # in 4 x 4 patches: an 8 x 8 grid. The model is written for one image; a batch maps over it.
 
 # %%
-model = ViT(jr.key(0), GH=8, GW=8, P=4, Q=4, C=3, D=192, H=3, K=64, F=768, Classes=10, layers=2)
+model = ViT.build(jr.key(0), GH=8, GW=8, P=4, Q=4, C=3, D=192, H=3, K=64, F=768, Classes=10, layers=2)
 images = jr.normal(jr.key(1), (16, 32, 32, 3))
 labels = jr.randint(jr.key(2), (16,), 0, 10)
 

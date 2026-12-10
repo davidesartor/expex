@@ -58,7 +58,7 @@ def pretty(x) -> str:
 
 @pytest.fixture(scope="module")
 def stack():
-    return Stack(jr.key(0), D=16, blocks=24)
+    return Stack.build(jr.key(0), D=16, blocks=24)
 
 
 def test_struct_html_is_a_tree_of_fields(stack):
@@ -103,7 +103,7 @@ def test_printing_keeps_equality_and_hashing():
 
 
 def test_struct_display_under_eval_shape():
-    shapes = jax.eval_shape(lambda: Stack(jr.key(0), D=8, blocks=2))
+    shapes = jax.eval_shape(lambda: Stack.build(jr.key(0), D=8, blocks=2))
     assert "f32[D=8, D=8]" in shapes._repr_html_() and "Stack[D=8]" in repr(shapes)
 
 
@@ -118,7 +118,7 @@ def test_user_repr_html_is_kept():
 
 
 def test_shape_error_display_draws_its_diagram_when_shown():
-    probe = Probe(jr.key(1), D=16, blocks=2)
+    probe = Probe.build(jr.key(1), D=16, blocks=2)
     with pytest.raises(expex.ShapeError) as info:
         probe(jnp.ones((4, 16)))
     e = info.value
@@ -178,7 +178,7 @@ def test_nothing_is_built_on_normal_calls():
         "d.tree = lambda *a, **k: (calls.append(1), tree(*a, **k))[1]\n"
         "class L[D](expex.Module):\n    w: f32[D, D] = 0.0\n"
         "    def __call__[B](self, x: f32[B, D]) -> f32[B, D]:\n        return x @ self.w\n"
-        "m = L(jr.key(0), D=4)\nm(jnp.ones((2, 4)))\n"
+        "m = L.build(jr.key(0), D=4)\nm(jnp.ones((2, 4)))\n"
         "try:\n    m(jnp.ones((2, 3)))\nexcept expex.ShapeError as e:\n    str(e)\n"
         "print(bool(calls))\n"
     )

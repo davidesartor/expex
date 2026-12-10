@@ -1,4 +1,4 @@
-"""The default constructor: ``Cls(key, <sizes>)`` builds, ``Cls(<fields>)`` takes values."""
+"""``Cls.build(key, <sizes>)`` builds, the constructor ``Cls(<fields>)`` takes values."""
 
 import dataclasses
 import inspect
@@ -65,31 +65,33 @@ class Custom[D](expex.Module):
 
 
 def test_a_key_first_builds():
-    model = Stack(jr.key(0), D=8, blocks=3)
+    model = Stack.build(jr.key(0), D=8, blocks=3)
     assert type(model) is Stack and len(model.blocks) == 3
     assert model.blocks[0].w.shape == (8, 8) and model.blocks[2].b.tolist() == [0.0] * 8
     assert not jnp.allclose(model.blocks[0].w, model.blocks[1].w)
-    assert jnp.array_equal(Stack(jr.key(0), D=8, blocks=3).blocks[1].w, model.blocks[1].w)
-    raw = Stack(jr.PRNGKey(0), D=8, blocks=2)  # a raw uint32[2] key
+    assert jnp.array_equal(Stack.build(jr.key(0), D=8, blocks=3).blocks[1].w, model.blocks[1].w)
+    raw = Stack.build(jr.PRNGKey(0), D=8, blocks=2)  # a raw uint32[2] key
     assert raw.blocks[1].w.shape == (8, 8)
     assert model(jnp.ones((2, 8))).shape == (2, 8)
 
 
-def test_same_as_expex_build():
-    a = Stack(jr.key(3), D=4, blocks=2)
-    b = expex.build(Stack, jr.key(3), D=4, blocks=2)
-    assert jax.tree.all(jax.tree.map(jnp.array_equal, a, b))
+def test_a_key_given_to_the_constructor_is_a_value():
+    with pytest.raises(TypeError, match=r"Block\(\): b not given\. .* Block\.build\(key, <sizes>\)"):
+        Block(jr.key(0))
+    with pytest.raises(TypeError, match=r"Stack\(\) got D=\.\.\.: .* Stack\.build\(key, D=\.\.\.\)"):
+        Stack(D=4)
+    assert not hasattr(expex, "build")
 
 
 def test_fields_and_settings_by_name_when_building():
-    m = Model(jr.key(0), D=8, blocks=2, heads=2, scale=jnp.full(8, 3.0))
+    m = Model.build(jr.key(0), D=8, blocks=2, heads=2, scale=jnp.full(8, 3.0))
     assert m.attn.heads == 2 and m.scale.tolist() == [3.0] * 8  # a nested field, an own field
-    a = Attention(jr.key(0), D=8, heads=8)  # a static field of the class itself
+    a = Attention.build(jr.key(0), D=8, heads=8)  # a static field of the class itself
     assert a.heads == 8 and a.split(jnp.ones((3, 8))).shape == (8, 3, 1)
     w = jnp.ones((4, 4))
-    blk = Block(jr.key(0), w=w)  # the first field by name, D read from it
+    blk = Block.build(jr.key(0), w=w)  # the first field by name, D read from it
     assert blk.w is w and blk.b.shape == (4,)
-    s = Stack(jr.key(0), blocks=[blk, blk])  # a list of modules given, not built
+    s = Stack.build(jr.key(0), blocks=[blk, blk])  # a list of modules given, not built
     assert s.blocks[1] is blk
 
 
@@ -108,53 +110,53 @@ def test_a_key_as_the_value_of_a_key_field():
     k = jr.key(0)
     s = Seeded(k, jnp.ones(3))
     assert s.key is k and s.w.shape == (3,)
-    built = expex.build(Seeded, jr.key(1), D=3, key=k)  # building still works, explicitly
+    built = Seeded.build(jr.key(1), D=3, key=k)  # a field is given by name when building
     assert built.w.tolist() == [0.0] * 3
 
 
 def test_errors_name_what_is_missing():
-    with pytest.raises(TypeError, match=r"^Stack\(key, \.\.\.\) needs D: the size of `blocks\[\*\]\.w`"):
-        Stack(jr.key(0), blocks=2)
-    with pytest.raises(TypeError, match=r"Stack\(key, \.\.\.\) needs blocks: the length of the list `blocks`"):
-        Stack(jr.key(0), D=4)
-    with pytest.raises(TypeError, match="unexpected keyword argument 'wat'"):
-        Stack(jr.key(0), D=4, blocks=1, wat=1)
+    with pytest.raises(TypeError, match=r"^Stack\.build\(key, \.\.\.\) needs D: the size of `blocks\[\*\]\.w`"):
+        Stack.build(jr.key(0), blocks=2)
+    with pytest.raises(TypeError, match=r"Stack\.build\(key, \.\.\.\) needs blocks: the length of the list `blocks`"):
+        Stack.build(jr.key(0), D=4)
+    with pytest.raises(TypeError, match=r"Stack\.build\(key, \.\.\.\) got wat=\.\.\.: not a size"):
+        Stack.build(jr.key(0), D=4, blocks=1, wat=1)
     with pytest.raises(TypeError, match=r"Block\(\) got D=\.\.\.: sizes .* only when building from a key"):
         Block(jnp.ones((2, 2)), jnp.zeros(2), D=2)
-    with pytest.raises(TypeError, match=r"Block\(\): b not given\. .* Block\(key, <sizes>\)"):
+    with pytest.raises(TypeError, match=r"Block\(\): b not given\. .* Block\.build\(key, <sizes>\)"):
         Block(jnp.ones((2, 2)))
-    with pytest.raises(TypeError, match="two values for field `w`"):
+    with pytest.raises(TypeError, match="multiple values for argument 'w'"):
         Block(jnp.ones((2, 2)), w=jnp.ones((2, 2)))
-    with pytest.raises(ShapeError, match=r"Stack\(key, \.\.\.\): `blocks\[0\]\.w` is f32\[3, 3\]"):
-        Stack(jr.key(0), D=4, blocks=1, w=jnp.ones((3, 3)))
-    with pytest.raises(TypeError, match=r"expex\.build\(State, key, \.\.\.\) cannot build `x`: f32\[\(\)\] has no initializer"):
-        expex.build(State, jr.key(0))
+    with pytest.raises(ShapeError, match=r"Stack\.build\(key, \.\.\.\): `blocks\[0\]\.w` is f32\[3, 3\]"):
+        Stack.build(jr.key(0), D=4, blocks=1, w=jnp.ones((3, 3)))
+    with pytest.raises(TypeError, match=r"State\.build\(key, \.\.\.\) cannot build `x`: f32\[\(\)\] has no initializer"):
+        State.build(jr.key(0))
 
 
 def test_a_custom_init_is_kept():
     c = Custom(3)
     assert c.w.tolist() == jnp.eye(3).tolist()
-    built = expex.build(Custom, jr.key(0), D=4)
+    built = Custom.build(jr.key(0), D=4)
     assert built.w.shape == (4, 4)
-    with pytest.raises(TypeError, match=r"expex\.build\(Custom, key, \.\.\.\) needs D"):
-        expex.build(Custom, jr.key(0))
+    with pytest.raises(TypeError, match=r"Custom\.build\(key, \.\.\.\) needs D"):
+        Custom.build(jr.key(0))
     assert not hasattr(Custom, "init") and not hasattr(Stack, "init")
 
 
 def test_under_jit_and_vmap():
     keys = jr.split(jr.key(0), 3)
-    stacked = jax.vmap(lambda k: Block(k, D=4))(keys)  # typed keys, traced
+    stacked = jax.vmap(lambda k: Block.build(k, D=4))(keys)  # typed keys, traced
     assert stacked.w.shape == (3, 4, 4)
-    raw = jax.vmap(lambda k: Block(k, D=4))(jr.split(jr.PRNGKey(0), 3))  # raw keys, traced
+    raw = jax.vmap(lambda k: Block.build(k, D=4))(jr.split(jr.PRNGKey(0), 3))  # raw keys, traced
     assert raw.w.shape == (3, 4, 4)
-    m = jax.jit(lambda k: Stack(k, D=4, blocks=2))(jr.key(1))
+    m = jax.jit(lambda k: Stack.build(k, D=4, blocks=2))(jr.key(1))
     assert isinstance(m, Stack) and m.blocks[1].w.shape == (4, 4)
     w = jax.jit(lambda w: Block(w, jnp.zeros(4)).w * 2)(jnp.ones((4, 4)))
     assert w.sum() == 32
 
 
 def test_pytree_rebuilds_do_not_call_init():
-    m = Stack(jr.key(0), D=4, blocks=2)
+    m = Stack.build(jr.key(0), D=4, blocks=2)
     calls = []
     original = Block.__init__
     Block.__init__ = lambda self, *a, **k: calls.append(1) or original(self, *a, **k)  # type: ignore[method-assign]
@@ -170,7 +172,7 @@ def test_pytree_rebuilds_do_not_call_init():
 def test_summary_diff_and_io_still_build(tmp_path):
     s = expex.tools.summary(Stack, D=4, blocks=3, B=2)
     assert "× 3" in str(s)
-    m = Stack(jr.key(0), D=4, blocks=2)
+    m = Stack.build(jr.key(0), D=4, blocks=2)
     expex.save(m, tmp_path / "m.npz")
     back = expex.load(Stack, tmp_path / "m.npz")
     assert str(expex.tools.diff(m, back)) == "4 unchanged"
@@ -179,7 +181,7 @@ def test_summary_diff_and_io_still_build(tmp_path):
 
 def test_signature_shows_the_fields():
     params = list(inspect.signature(Block).parameters)
-    assert params[:3] == ["w", "b", "act"] and params[-1] == "sizes"
+    assert params == ["w", "b", "act"]
     assert list(inspect.signature(State).parameters) == ["x", "t"]
 
 
@@ -190,11 +192,11 @@ def test_sizes_for_a_class_with_nothing_to_build():
         table: f32[V, D]
 
     with pytest.raises(TypeError, match=r"cannot build `table`: f32\[V, D\] has no initializer"):
-        Embed(jr.key(0), V=10, D=4)
+        Embed.build(jr.key(0), V=10, D=4)
     assert Embed(jnp.ones((10, 4))).table.shape == (10, 4)
     assert Embed(table=jnp.ones((10, 4))).table.shape == (10, 4)
     with pytest.raises(TypeError, match="positional"):
         Embed(jnp.ones((10, 4)), 10)
     with pytest.raises(TypeError, match="only when building from a key"):
         Embed(jnp.ones((10, 4)), V=10)
-    assert expex.build(Embed, jr.key(0), table=jnp.ones((10, 4))).table.shape == (10, 4)
+    assert Embed.build(jr.key(0), table=jnp.ones((10, 4))).table.shape == (10, 4)

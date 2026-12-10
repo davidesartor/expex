@@ -133,7 +133,7 @@ class ViT[GH, GW, P, Q, C, D, H, K, F, Classes](expex.Module):
 
 
 if __name__ == "__main__":
-    model = ViT(jr.key(0), GH=8, GW=8, P=4, Q=4, C=3, D=192, H=3, K=64, F=768, Classes=10, layers=4)
+    model = ViT.build(jr.key(0), GH=8, GW=8, P=4, Q=4, C=3, D=192, H=3, K=64, F=768, Classes=10, layers=4)
     images = jr.normal(jr.key(1), (16, 32, 32, 3))
     labels = jr.randint(jr.key(2), (16,), 0, 10)
 

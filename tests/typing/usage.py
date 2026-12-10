@@ -110,6 +110,7 @@ assert_type(dense.w, jax.Array)
 assert_type(dense.act, bool)
 assert_type(dense(x[0]), jax.Array)
 assert_type(Dense(w=jnp.ones((4, 3)), b=jnp.zeros(3), act=False).b, jax.Array)
+assert_type(Dense.build(jr.key(0), I=4, O=3).w, jax.Array)
 
 report = expex.tools.prove(attend)
 assert_type(report.ok, bool)

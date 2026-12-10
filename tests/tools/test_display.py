@@ -35,7 +35,7 @@ class Opt(NamedTuple):
 
 @pytest.fixture(scope="module")
 def net():
-    return Net(jr.key(0), D=8, F=16, blocks=3)
+    return Net.build(jr.key(0), D=8, F=16, blocks=3)
 
 
 def test_text_form(net, capsys):
@@ -129,7 +129,7 @@ def test_printing_is_lazy_and_never_imports_treescope():
     code = (
         "import sys, jax.random as jr, expex\nfrom expex import f32\n"
         "class L[D](expex.Module):\n    w: f32[D, D] = 0.0\n"
-        "m = L(jr.key(0), D=4)\n"
+        "m = L.build(jr.key(0), D=4)\n"
         "print(m)\nexpex.tools.display(m)\nprint('treescope' in sys.modules)\n"
     )
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)

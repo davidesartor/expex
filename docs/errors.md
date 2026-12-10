@@ -867,7 +867,7 @@ map over the keys too: `jax.vmap(drop)(xs, key=jr.split(key, 4))`.
 
 ### EX301 · A size is missing when building a module
 
-A module is built from a key (`Linear(key, ...)`, `expex.build`) but a size its
+A module is built from a key (`Linear.build(key, ...)`) but a size its
 annotations use is not given and cannot be found from anything else.
 
 ```python
@@ -876,17 +876,17 @@ class Linear[I, O](expex.Module):
     b: f32[O] = 0.0
 
 try:
-    Linear(jr.key(0), I=3)
+    Linear.build(jr.key(0), I=3)
 except TypeError as e:
     print(e.code, e)
 ```
 
 ```
-EX301 Linear(key, ...) needs O: the size of `w` (f32[I, O]). Pass it by name, e.g. Linear(key, O=64, ...).
+EX301 Linear.build(key, ...) needs O: the size of `w` (f32[I, O]). Pass it by name, e.g. Linear.build(key, O=64, ...).
   see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex301
 ```
 
-**Fix.** Pass the size by name: `Linear(jr.key(0), I=3, O=4)`.
+**Fix.** Pass the size by name: `Linear.build(jr.key(0), I=3, O=4)`.
 
 <a id="ex302"></a>
 
@@ -903,24 +903,24 @@ class Tower[D](expex.Module):
     layers: list[Layer[D]]
 
 try:
-    Tower(jr.key(0), D=4)
+    Tower.build(jr.key(0), D=4)
 except TypeError as e:
     print(e.code, e)
 ```
 
 ```
-EX302 Tower(key, ...) needs layers: the length of the list `layers` of Layer[D]. Pass it by name, e.g. Tower(key, layers=4, ...).
+EX302 Tower.build(key, ...) needs layers: the length of the list `layers` of Layer[D]. Pass it by name, e.g. Tower.build(key, layers=4, ...).
   see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex302
 ```
 
-**Fix.** Pass the field by name; for a list of modules, its length: `Tower(jr.key(0), D=4, layers=3)`.
+**Fix.** Pass the field by name; for a list of modules, its length: `Tower.build(jr.key(0), D=4, layers=3)`.
 
 <a id="ex303"></a>
 
 ### EX303 · Unknown or misplaced constructor arguments
 
-A constructor got arguments it does not take: a keyword that is neither a size
-nor a field, a field given twice, sizes passed without a key, or a key that is
+`build` or the constructor got arguments it does not take: a keyword that is
+neither a size nor a field, sizes passed to the constructor, or a key that is
 not a PRNG key.
 
 ```python
@@ -928,21 +928,19 @@ class Bias[D](expex.Module):
     b: f32[D] = 0.0
 
 try:
-    expex.build(Bias, jr.key(0), D=3, scale=2.0)
+    Bias.build(jr.key(0), D=3, scale=2.0)
 except TypeError as e:
     print(e.code, e)
 ```
 
 ```
-EX303 expex.build(Bias, key, ...) got scale=...: not a size (D) or a field (b) of Bias or of the modules in it.
+EX303 Bias.build(key, ...) got scale=...: not a size (D) or a field (b) of Bias or of the modules in it.
   see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex303
 ```
 
 **Fix.** The message lists the sizes and fields the class takes. Sizes and the fields of
-nested modules are taken only when building from a key: `Bias(jr.key(0), D=3)`;
-given values, pass the fields: `Bias(jnp.zeros(3))`. (A keyword the generated
-constructor has no parameter for at all, `Bias(jr.key(0), D=3, scale=2.0)`, is
-Python's own `TypeError`, without a code.)
+nested modules are taken only when building from a key: `Bias.build(jr.key(0), D=3)`;
+the constructor takes the fields: `Bias(jnp.zeros(3))`.
 
 <a id="ex304"></a>
 
@@ -957,19 +955,19 @@ class Embed[V, D](expex.Module):
     scale: f32[D] = 1.0
 
 try:
-    Embed(jr.key(0), V=10, D=4)
+    Embed.build(jr.key(0), V=10, D=4)
 except TypeError as e:
     print(e.code, e)
 ```
 
 ```
-EX304 Embed(key, ...) cannot build `table`: f32[V, D] has no initializer. Give the field a default (a JAX initializer such as jax.nn.initializers.normal(), or a number), or pass it by name, e.g. Embed(key, table=..., ...).
+EX304 Embed.build(key, ...) cannot build `table`: f32[V, D] has no initializer. Give the field a default (a JAX initializer such as jax.nn.initializers.normal(), or a number), or pass it by name, e.g. Embed.build(key, table=..., ...).
   see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex304
 ```
 
 **Fix.** Give the field a default (a JAX initializer such as
 `jax.nn.initializers.normal()`, or a number), or pass its value by name:
-`Embed(jr.key(0), V=10, D=4, table=...)`.
+`Embed.build(jr.key(0), V=10, D=4, table=...)`.
 
 <a id="ex305"></a>
 
@@ -986,15 +984,15 @@ class Affine[D](expex.Module):
     b: f32[D] = 0.0
 
 try:
-    Affine(jr.key(0), D=3, b=jnp.ones(4))
+    Affine.build(jr.key(0), D=3, b=jnp.ones(4))
 except expex.ShapeError as e:
     print(e.code, e)
 ```
 
 ```
-EX305 Affine(key, ...): `b` is f32[4], but is declared f32[D].
+EX305 Affine.build(key, ...): `b` is f32[4], but is declared f32[D].
 
-    D is 3 (from D=3 passed to Affine(key, ...)), but axis 0 of `b` is 4.
+    D is 3 (from D=3 passed to Affine.build(key, ...)), but axis 0 of `b` is 4.
   see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex305
 ```
 
@@ -1004,23 +1002,31 @@ EX305 Affine(key, ...): `b` is f32[4], but is declared f32[D].
 
 ### EX306 · A struct or module is declared or used wrongly
 
-`expex.Struct` or `expex.Module` is used in a way it does not support: a method under `@jax.jit` but not checked, or a class that is not a
-struct given to `expex.build`.
+`expex.Struct` or `expex.Module` is used in a way it does not support: a method
+under `@jax.jit` but not checked.
 
 ```python
 try:
-    expex.build(dict, jr.key(0))
+    class Scale[D](expex.Module):
+        s: f32[D] = 1.0
+
+        @jax.jit
+        def __call__(self, x):
+            return self.s * x
 except TypeError as e:
     print(e.code, e)
 ```
 
 ```
-EX306 expex.build: 'dict' is not an expex.Module class.
+EX306 Scale.__call__ is jitted but not checked. Put @expex.fn under @jax.jit:
+
+    @jax.jit
+    @expex.fn
+    def __call__(self, ...): ...
   see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex306
 ```
 
-**Fix.** Derive the class from `expex.Module`; put `@expex.fn` under `@jax.jit` on a
-method; write invariants as an `assert` at the top of a method.
+**Fix.** Put `@expex.fn` under `@jax.jit` on the method.
 
 ## 4xx · Sizes and annotations
 
@@ -1400,7 +1406,7 @@ class New[D](expex.Module):
     w: f32[D] = 0.0
     b: f32[D] = 0.0
 
-expex.save(Old(jr.key(0), D=3), "old.npz")
+expex.save(Old.build(jr.key(0), D=3), "old.npz")
 try:
     expex.load(New, "old.npz")
 except expex.ShapeError as e:
@@ -1428,7 +1434,7 @@ sizes given to `expex.load`.
 class Vec[D](expex.Module):
     w: f32[D] = 0.0
 
-expex.save(Vec(jr.key(0), D=3), "vec.npz")
+expex.save(Vec.build(jr.key(0), D=3), "vec.npz")
 try:
     expex.load(Vec, "vec.npz", D=4)
 except expex.ShapeError as e:
@@ -1457,7 +1463,7 @@ saved from.
 class Row[D](expex.Module):
     w: f32[D] = 0.0
 
-expex.save(Row(jr.key(0), D=3), "row.npz")
+expex.save(Row.build(jr.key(0), D=3), "row.npz")
 try:
     expex.load(Row, "row.npz", N=3)
 except TypeError as e:
@@ -1486,7 +1492,7 @@ class Named[D](expex.Module):
     label: str
     w: f32[D] = 0.0
 
-expex.save(Saved(jr.key(0), D=3), "saved.npz")
+expex.save(Saved.build(jr.key(0), D=3), "saved.npz")
 try:
     expex.load(Named, "saved.npz")
 except TypeError as e:
@@ -1516,7 +1522,7 @@ class Proj[D](expex.Module):
     w: f32[D, D] = jax.nn.initializers.normal()
 
 try:
-    expex.sharding.shardings(Proj(jr.key(0), D=4), mesh, D="model")
+    expex.sharding.shardings(Proj.build(jr.key(0), D=4), mesh, D="model")
 except ValueError as e:
     print(e.code, e)
 ```
@@ -1543,7 +1549,7 @@ class Wide[D](expex.Module):
     w: f32[D, D] = jax.nn.initializers.normal()
 
 try:
-    expex.sharding.shardings(Wide(jr.key(0), D=6), mesh, D="model")
+    expex.sharding.shardings(Wide.build(jr.key(0), D=6), mesh, D="model")
 except ValueError as e:
     print(e.code, e)
 ```
@@ -1580,7 +1586,7 @@ EX603 expex.sharding.shardings needs a value, not the class Blocks (lists of lay
 ```
 
 **Fix.** Pass a value, or its shapes without allocating it:
-`jax.eval_shape(lambda: Blocks(jr.key(0), D=64))`.
+`jax.eval_shape(lambda: Blocks.build(jr.key(0), D=64))`.
 
 ## 7xx · The prover and the tools
 

@@ -40,7 +40,7 @@ def plain(d: Dense, x: jax.Array) -> jax.Array:
     return jax.nn.relu(jax.nn.relu(flat @ d.kernel + d.bias) @ d.kernel + d.bias).sum()
 
 
-D = Dense(jr.key(0), I=16, O=16)
+D = Dense.build(jr.key(0), I=16, O=16)
 X = jr.normal(jr.key(1), (6, 5, 16))  # 6 rays of 5 points
 
 
@@ -169,7 +169,7 @@ def enc(x: f32[12]) -> f32[24]:
     return jnp.concatenate([x, jnp.sin(x)])
 
 
-LAYER = Layer(jr.key(0), I=12, O=16)
+LAYER = Layer.build(jr.key(0), I=12, O=16)
 POINTS, VIEWS = jr.normal(jr.key(1), (6, 5, 12)), jr.normal(jr.key(2), (6, 4))  # 6 rays of 5 points
 
 
@@ -249,7 +249,7 @@ def test_per_ray_arguments_bigger_than_a_point_are_not_copied_to_every_point():
     def per_ray[T](m: Big, points: f32[T, 12], table: f32[64]) -> f32[T, 16]:
         return m(points, table)
 
-    m, tables = Big(jr.key(3)), jr.normal(jr.key(4), (6, 64))
+    m, tables = Big.build(jr.key(3)), jr.normal(jr.key(4), (6, 64))
     out = per_ray(m, POINTS, tables)
     np.testing.assert_allclose(out, POINTS @ m.w + tables[:, None, :16], rtol=1e-5, atol=1e-6)
     assert (6, 5, 16) in shapes_of(per_ray, m, POINTS, tables, ops=("add",))  # nested: 64 > 12 per point
@@ -283,7 +283,7 @@ def hlo(f, *args) -> str:
 
 
 def test_short_list_of_layers_is_one_scan_unrolled_when_compiled():
-    model, x = Stack(jr.key(0), W=8, blocks=4), jr.normal(jr.key(1), (8,))
+    model, x = Stack.build(jr.key(0), W=8, blocks=4), jr.normal(jr.key(1), (8,))
     (params,) = scans(lambda m, x: m(x), model, x)
     assert params["length"] == 4 and params["unroll"] == 4  # traced once, unrolled by XLA
     grad = jax.grad(lambda m, x: m(x).sum())
@@ -310,14 +310,14 @@ def test_stacks_of_up_to_32_layers_unroll_by_default(monkeypatch):
     assert expex.core.function.Config().passes == {}
     x = jr.normal(jr.key(1), (8,))
     with expex.config(passes={"scan_layers": {"unroll_max": 32}}):
-        (params,) = scans(lambda m, x: m(x), Stack(jr.key(0), W=8, blocks=32), x)
+        (params,) = scans(lambda m, x: m(x), Stack.build(jr.key(0), W=8, blocks=32), x)
         assert params["unroll"] == 32
-        (params,) = scans(lambda m, x: m(x), Stack(jr.key(0), W=8, blocks=33), x)
+        (params,) = scans(lambda m, x: m(x), Stack.build(jr.key(0), W=8, blocks=33), x)
         assert params["unroll"] == 1
 
 
 def test_long_lists_and_other_loops_stay_rolled():
-    model, x = Stack(jr.key(0), W=8, blocks=4), jr.normal(jr.key(1), (8,))
+    model, x = Stack.build(jr.key(0), W=8, blocks=4), jr.normal(jr.key(1), (8,))
     with expex.config(passes={"scan_layers": {"unroll_max": 3}}):
         (params,) = scans(lambda m, x: m(x), model, x)
         assert params["unroll"] == 1

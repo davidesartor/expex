@@ -98,7 +98,7 @@ def per_ray[T](d: Dense[16, 16], points: f32[T, 16]) -> f32:
     return d(d(points)).sum()  # per point: mapped over the T points
 
 
-D = Dense(jr.key(0), I=16, O=16)
+D = Dense.build(jr.key(0), I=16, O=16)
 X = jr.normal(jr.key(1), (6, 5, 16))  # 6 rays of 5 points
 NO_MERGE = {"merge_nested_maps": False}  # merged calls leave no nested dots to flatten
 
@@ -150,7 +150,7 @@ def shade[T](layer: Layer[12, 16], points: f32[T, 12], view: f32[4]) -> f32[T, 1
     return layer(points, view)
 
 
-LAYER = Layer(jr.key(0), I=12, O=16)
+LAYER = Layer.build(jr.key(0), I=12, O=16)
 POINTS, VIEWS = jr.normal(jr.key(1), (6, 5, 12)), jr.normal(jr.key(2), (6, 4))
 
 
@@ -188,7 +188,7 @@ class Stack[W](expex.Module):
         return x
 
 
-MODEL, XS = Stack(jr.key(0), W=8, blocks=4), jr.normal(jr.key(1), (3, 8))
+MODEL, XS = Stack.build(jr.key(0), W=8, blocks=4), jr.normal(jr.key(1), (3, 8))
 
 
 def scans(f, *args):

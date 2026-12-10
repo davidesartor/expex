@@ -227,7 +227,7 @@ python -m expex edit model.py:Block D=64 F=256 --no-browser   # sizes for the li
   amber where the call would map over extra axes (`maps over T`), and red with the
   reason (`the return is declared f32[D]: D is 32, but this is F = 64`). They use
   expex's own annotation matching, with the sizes the file builds its models with
-  (`Transformer(key, D=32, F=64)`), those on the command line, or distinct defaults,
+  (`Transformer.build(key, D=32, F=64)`), those on the command line, or distinct defaults,
   and the types the editor recorded when it read the file: nothing is traced again.
 - **Before anything is written**, the edited file is imported as a temporary
   module and checked: `expex.tools.prove` on the target and on every other function in

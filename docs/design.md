@@ -38,7 +38,7 @@ class MLP[D, F](expex.Module):
     def __call__(self, x: f32[D]) -> f32[D]:
         return x + jax.nn.gelu(x @ self.up + self.bias) @ self.down
 
-mlp = MLP(jr.key(0), D=8, F=32)          # every array built from its annotation
+mlp = MLP.build(jr.key(0), D=8, F=32)          # every array built from its annotation
 print(mlp(jnp.ones(8)).shape)            # written for one vector
 print(mlp(jnp.ones((4, 16, 8))).shape)   # called on a batch of sequences
 ```

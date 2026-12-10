@@ -236,7 +236,7 @@ def optimized_multiplies(depth: int) -> int:
     """Multiplies in XLA's optimized gradient of a pre-norm residual tower, fusions included."""
     import re
 
-    model, x = Tower(jr.key(0), D=16, blocks=depth), jnp.ones((8, 16))
+    model, x = Tower.build(jr.key(0), D=16, blocks=depth), jnp.ones((8, 16))
     jax.clear_caches()  # the setting is read while tracing, which jax.jit caches
     text = jax.jit(jax.grad(lambda m, x: m(x).sum())).lower(model, x).compile().as_text()
     return len(re.findall(r"= \S+ multiply\(", text))
@@ -248,7 +248,7 @@ def test_unrolled_layers_compile_to_a_program_linear_in_the_depth():
     assert expex.lowering.settings("scan_layers")["unroll_max"] >= 12
     shallow, deep = optimized_multiplies(4), optimized_multiplies(12)
     assert deep <= 3 * shallow * 1.25, (shallow, deep)
-    (scan,) = [e for e in jax.make_jaxpr(Tower(jr.key(0), D=16, blocks=12))(jnp.ones(16)).jaxpr.eqns
+    (scan,) = [e for e in jax.make_jaxpr(Tower.build(jr.key(0), D=16, blocks=12))(jnp.ones(16)).jaxpr.eqns
                if e.primitive.name == "scan"]  # fmt: skip
     assert scan.params["unroll"] == 12  # still traced once
     body = collections.Counter(e.primitive.name for e in scan.params["jaxpr"].jaxpr.eqns)

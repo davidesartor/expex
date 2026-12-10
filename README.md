@@ -102,7 +102,7 @@ class Stack[D](expex.Module):
             x = block(x)
         return x
 
-model = Stack(jr.key(0), D=64, blocks=12)  # a key first: built from the annotations
+model = Stack.build(jr.key(0), D=64, blocks=12)  # a key first: built from the annotations
 ys = model(jnp.ones((8, 64)))  # extra leading axes are mapped over
 ```
 

@@ -59,7 +59,7 @@ print(expex.debug.shapes(llama.Attention.__call__))
 # sequence, so a batch of sequences maps over the rows.
 
 # %%
-model = Llama(jr.key(0), V=100, D=64, F=172, G=2, R=4, K=8, layers=3)
+model = Llama.build(jr.key(0), V=100, D=64, F=172, G=2, R=4, K=8, layers=3)
 tokens = jr.randint(jr.key(1), (16, 24), 0, 100)  # 16 sequences of 24 tokens
 
 forward = jax.jit(lambda m, t: m(t))  # checked while tracing, then plain XLA

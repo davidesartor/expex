@@ -127,7 +127,7 @@ import re
 class Stack16(Stack, compute_dtype=jnp.bfloat16):  # the same model and annotations, computing in bfloat16
     pass
 
-model16 = Stack16(jr.key(0), D=16, blocks=4)
+model16 = Stack16.build(jr.key(0), D=16, blocks=4)
 inputs = jnp.ones((8, 16))
 print(model16(inputs).dtype, model16.blocks[0].w.dtype)       # stored and returned as annotated
 grads16 = jax.grad(lambda m: m(inputs).sum())(model16)
@@ -140,7 +140,7 @@ def mlp[D, F](x: f32[D], w1: f32[D, F], w2: f32[F, D]) -> f32[D]:
     return jax.nn.gelu(x @ w1) @ w2        # x, w1 and w2 are bf16 here
 
 with expex.config(compute_dtype=jnp.bfloat16):   # every @fn without a setting of its own
-    assert Stack(jr.key(0), D=16, blocks=4)(inputs).dtype == jnp.float32
+    assert Stack.build(jr.key(0), D=16, blocks=4)(inputs).dtype == jnp.float32
 ```
 
 ```

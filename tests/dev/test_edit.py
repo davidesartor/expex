@@ -80,7 +80,7 @@ class Stack[D, F](expex.Module):
 
 
 if __name__ == "__main__":
-    Block(jax.random.key(0), D=16, F=24)
+    Block.build(jax.random.key(0), D=16, F=24)
 '''
 
 
@@ -225,7 +225,7 @@ def test_rewire(session):
         ("rewire", lambda g: dict(source=g.find(field="down"), slot=g.nodes[g.find(field="up")].slots[0]),
          "is computed after"),
         ("insert", lambda g: dict(edge=f"{g.find(field='norm1')}>{g.edge(g.find(field='norm1'), g.find(field='up'))}", entry="Bare"),
-         "Bare(key, ...) cannot be"),
+         "Bare.build(key, ...) cannot be"),
         ("rename", lambda g: dict(field="norm1", name="up"), "already has 'up'"),
         ("rename", lambda g: dict(field="norm1", name="class"), "not a valid name"),
     ],

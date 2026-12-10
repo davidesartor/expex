@@ -83,7 +83,8 @@ JAX 0.12.
 - `expex.Struct` subclasses are typed, immutable records: pytrees whose methods are typed
   calls, and that iterate over their batch axis (`for t in traj:`). `expex.Module` adds
   parameters to a struct: modules build from their annotations
-  (`Stack(key, D=64, blocks=12)`), from a config (`Stack(key, cfg)`), or from values;
+  (`Stack.build(key, D=64, blocks=12)`) or from a config (`Stack.build(key, cfg)`); the
+  constructor takes values (`Block(w, b)`);
   `model.sizes` reads the sizes back. An int field annotated with a size is that size
   (`heads: H = 8`).
 - Inside `@expex.fn`, `model.blocks[5].w = v` (any path of fields, elements and indices,

@@ -150,7 +150,7 @@ class Mixed[D](expex.Module, compute_dtype=jnp.bfloat16):
 
 
 def test_a_struct_computes_in_its_dtype_and_nested_modules_follow():
-    net = Net(jr.key(0), D=8, layers=2)
+    net = Net.build(jr.key(0), D=8, layers=2)
     x = jr.normal(jr.key(1), (5, 8))
     y = net(x)
     assert y.dtype == F32 and net.layers[0].w.dtype == F32
@@ -161,7 +161,7 @@ def test_a_struct_computes_in_its_dtype_and_nested_modules_follow():
 
 
 def test_inner_settings_win():
-    m = Mixed(jr.key(0), D=4)
+    m = Mixed.build(jr.key(0), D=4)
     assert m(jnp.ones(4)).dtype == F32
     assert seen["norm32"] == F32 and seen["back"] == bf16  # back in the caller's dtype
 
@@ -179,14 +179,14 @@ def test_a_subclass_with_a_setting():
     class Dense16(Dense, compute_dtype=jnp.bfloat16):
         pass
 
-    d = Dense16(jr.key(0), D=4)
+    d = Dense16.build(jr.key(0), D=4)
     assert d(jnp.ones((3, 4))).dtype == F32 and seen["dense"] == (bf16, bf16)
-    Dense(jr.key(0), D=4)(jnp.ones((3, 4)))
+    Dense.build(jr.key(0), D=4)(jnp.ones((3, 4)))
     assert seen["dense"] == (F32, F32)  # the parent class is unchanged
 
 
 def test_gradients_come_back_in_f32():
-    net = Net(jr.key(0), D=8, layers=3)
+    net = Net.build(jr.key(0), D=8, layers=3)
     x = jr.normal(jr.key(1), (5, 8))
     g = jax.jit(jax.grad(lambda m: (m(x) ** 2).mean()))(net)
     assert {a.dtype for a in jax.tree.leaves(g)} == {F32}
@@ -205,7 +205,7 @@ class Plain[D](expex.Module):
 
 
 def test_the_global_setting():
-    p = Plain(jr.key(0), D=4)
+    p = Plain.build(jr.key(0), D=4)
     with expex.config(compute_dtype="bfloat16"):
         assert p(jnp.ones(4)).dtype == F32 and seen["plain"] == (bf16, bf16)
         assert jax.jit(lambda p, x: p(x))(p, jnp.ones(4)).dtype == F32
@@ -236,7 +236,7 @@ def test_the_transformer_in_bf16(monkeypatch):
         pass
 
     cfg = dict(Vocab=50, D=32, F=64, blocks=2, heads=4)
-    m32, m16 = T.Transformer(jr.key(0), cfg), Transformer16(jr.key(0), cfg)
+    m32, m16 = T.Transformer.build(jr.key(0), cfg), Transformer16.build(jr.key(0), cfg)
     tokens = jr.randint(jr.key(1), (4, 24), 0, 50)
     loss = jax.jit(lambda m, t: m.loss(t).mean())
     l32, l16 = loss(m32, tokens), loss(m16, tokens)

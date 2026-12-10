@@ -75,7 +75,7 @@ print(safe_log(jnp.array([2.0, 0.0, -1.0])))
 # %% [markdown]
 # ## Models are classes; identical layers scan themselves; batches map themselves
 #
-# A module is built from its annotations (a key first, then the sizes). The loop over identical
+# A module is built from its annotations (`build`: a key, then the sizes). The loop over identical
 # blocks is one `lax.scan`, and a model written for one example maps over a batch:
 
 # %%
@@ -97,7 +97,7 @@ class Stack[D](expex.Module):
         return x
 
 
-model = Stack(key, D=64, blocks=12)
+model = Stack.build(key, D=64, blocks=12)
 ys = model(jnp.ones((8, 64)))  # extra leading axes are mapped over
 print(ys.shape)
 expex.tools.display(model)  # each field's shape and values: also any pytree, such as an optimizer state
@@ -154,7 +154,7 @@ expex.tools.diagram(Transformer.__call__, depth=2)
 # The same diagram timed on real inputs, each call coloured by its share of the measured time:
 
 # %%
-lm = Transformer(key, Vocab=50, D=32, F=64, blocks=4, heads=4)
+lm = Transformer.build(key, Vocab=50, D=32, F=64, blocks=4, heads=4)
 tokens = jr.randint(jr.key(1), (24,), 0, 50)
 timed = expex.tools.diagram.timed(lm.__call__, tokens)
 print(timed.text)
@@ -173,7 +173,7 @@ class Probe[D](expex.Module):
         return self.stack(x[:, 1:]) @ self.w  # a bug: x loses a feature
 
 
-probe = Probe(jr.key(1), D=16, blocks=2)
+probe = Probe.build(jr.key(1), D=16, blocks=2)
 try:
     probe(jnp.ones((4, 16)))
 except expex.ShapeError as e:

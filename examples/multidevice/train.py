@@ -109,7 +109,7 @@ def logits[B, T](model: Transformer, tokens: Int[B, T]) -> f32[B, T, Vocab]:
 
 
 def init() -> dict[str, Any]:
-    model = Transformer(jr.key(0), CONFIG)
+    model = Transformer.build(jr.key(0), CONFIG)
     return {"model": model, "opt": OPT.init(model)}
 
 

@@ -29,7 +29,7 @@ def tf():
 
 @pytest.fixture(scope="module")
 def model(tf):
-    return tf.Transformer(jr.key(0), Vocab=50, D=32, F=64, blocks=2, heads=4)
+    return tf.Transformer.build(jr.key(0), Vocab=50, D=32, F=64, blocks=2, heads=4)
 
 
 @pytest.fixture(scope="module")

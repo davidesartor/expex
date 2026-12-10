@@ -225,11 +225,11 @@ def test_a_struct_built_from_a_key_with_fixed_and_free_sizes():
         w: f32[N, R] = jax.nn.initializers.normal(0.1)
         b: f32[R] = jax.nn.initializers.zeros
 
-    layer = Layer(jax.random.key(0), N=3)
+    layer = Layer.build(jax.random.key(0), N=3)
     assert layer.w.shape == (3, 6) and layer.b.shape == (6,)
     assert layer.sizes == {"N": 3}
-    with pytest.raises(TypeError, match="unexpected keyword argument 'R'"):
-        Layer(jax.random.key(0), N=3, R=5)  # fixed: not a size to give
+    with pytest.raises(TypeError, match=r"got R=\.\.\.: not a size \(N\)"):
+        Layer.build(jax.random.key(0), N=3, R=5)  # fixed: not a size to give
 
     @fn
     def first[M](layer: Layer[M]) -> f32[M]:  # Layer[M]: Python fills in the default, R

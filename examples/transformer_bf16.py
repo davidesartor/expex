@@ -57,8 +57,8 @@ def matmul_dtypes(model, data) -> list[str]:
 if __name__ == "__main__":
     cfg = Config()
     data = jr.randint(jr.key(1), (16, 24), 0, cfg.Vocab)
-    f32_model = Transformer(jr.key(0), cfg)
-    bf16_model = Transformer16(jr.key(0), cfg)  # the same parameters, stored in f32
+    f32_model = Transformer.build(jr.key(0), cfg)
+    bf16_model = Transformer16.build(jr.key(0), cfg)  # the same parameters, stored in f32
     print("sizes:", bf16_model.sizes)
 
     a, b = train(f32_model, data, cfg), train(bf16_model, data, cfg)

@@ -107,7 +107,7 @@ class PreNorm[D, F](eqx.Module):                # an expex.Module inside an Equi
     mlp: MLP[D, F]
 
     def __init__(self, key, d: int, f: int):
-        self.norm, self.mlp = Norm(key, D=d), MLP(key, d, f)
+        self.norm, self.mlp = Norm.build(key, D=d), MLP(key, d, f)
 
     @expex.fn
     def __call__(self, x: f32[D]) -> f32[D]:
@@ -121,7 +121,7 @@ class Head[D, V](expex.Module):                 # an Equinox layer inside an exp
         return self.out(self.norm(x))
 
 pre = PreNorm(jr.key(1), 8, 32)
-head = Head(jr.key(2), D=8, out=eqx.nn.Linear(8, 50, key=jr.key(3)))   # built by Equinox, passed by name
+head = Head.build(jr.key(2), D=8, out=eqx.nn.Linear(8, 50, key=jr.key(3)))   # built by Equinox, passed by name
 print(head(pre(jnp.ones((4, 8)))).shape)
 print(expex.tools.prove(PreNorm.__call__))
 print(expex.tools.summary(head))
@@ -146,8 +146,8 @@ Head.__call__   (sizes: D=8)
   largest      f32[50] (50 elements)
 ```
 
-- An Equinox layer is a field like any other: the constructor cannot build it
-  from annotations, so it is passed by name (`Head(key, D=8, out=...)`).
+- An Equinox layer is a field like any other: `build` cannot make it
+  from annotations, so it is passed by name (`Head.build(key, D=8, out=...)`).
 - Its arrays have no annotations, so expex checks what goes in and out of it
   but cannot see inside: `expex.tools.prove(Head.__call__)` cannot invent one,
   `expex.tools.summary` leaves its parameters out (and says so), `expex.tools.cost` of the
@@ -318,7 +318,7 @@ def make_step(tx):
         return optax.apply_updates(net, updates), tx_state, loss
     return step
 
-net = Net(jr.key(0), D=16, layers=4)
+net = Net.build(jr.key(0), D=16, layers=4)
 decay = expex.mask(net, lambda path, spec: spec.ndim >= 2)     # weight decay on the matrices only
 print(decay.layers[0])
 tx = optax.adamw(1e-3, weight_decay=0.1, mask=decay)
@@ -345,7 +345,7 @@ not for arrays with axes their annotations do not declare, such as an ensemble
 built by `jax.vmap`:
 
 ```python optax
-ensemble = jax.vmap(lambda k: Net(k, D=16, layers=2))(jr.split(jr.key(1), 4))   # 4 models
+ensemble = jax.vmap(lambda k: Net.build(k, D=16, layers=2))(jr.split(jr.key(1), 4))   # 4 models
 print(jax.tree.map(lambda a: a.ndim >= 2, ensemble).layers[0])                  # by shape: all of them
 print(expex.mask(ensemble, lambda path, spec: spec.ndim >= 2).layers[0])        # by annotation
 ```
@@ -414,7 +414,7 @@ from pathlib import Path
 tx = optax.adamw(1e-3)
 
 def fresh():                                    # what a new process builds from the config
-    net = Net(jr.key(0), D=16, layers=4)
+    net = Net.build(jr.key(0), D=16, layers=4)
     return {"net": net, "opt": tx.init(net)}
 
 checkpointer = ocp.StandardCheckpointer()

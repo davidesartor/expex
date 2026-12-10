@@ -85,7 +85,7 @@ class Session(_Edits):
         self.worker.stop()
 
     def _sizes(self, text: str) -> dict[str, int]:
-        """The command line's sizes, then those the file builds its models with: ``Transformer(key, D=32)``."""
+        """The command line's sizes, then those the file builds its models with: ``Transformer.build(key, D=32)``."""
         out: dict[str, int] = {}
         try:
             tree = ast.parse(text)
@@ -250,7 +250,7 @@ class Session(_Edits):
         if why:
             p.ok, p.reason = False, "\n\n".join(why)
         if v.metrics.get("builds") is not None:
-            p.checks.append((f"{self.target}(key, ...) builds", bool(nv.metrics.get("builds")), nv.metrics.get("build_error") or ""))
+            p.checks.append((f"{self.target}.build(key, ...) builds", bool(nv.metrics.get("builds")), nv.metrics.get("build_error") or ""))
         again = sorted(nv.failing() & known)
         if again and p.ok:
             p.notes.append(f"This returns to a state that already failed when the edit was made: "

@@ -24,7 +24,6 @@ from .annotations.spec import (
     UnionSpec, _class_annotations, join, parse, parse_owner, rebuild, static_type,
 )  # fmt: skip
 from . import precision, show
-from .jax_private import ArrayImpl as _ArrayImpl
 from .decorators import CompiledMethod, fn
 from .function import BoundFn, Fn, unwrap
 
@@ -56,11 +55,16 @@ class Struct:
 
 
 class Module(Struct, _root=True):
-    """A struct with parameters: ``Cls(key, D=64)`` builds its arrays from their annotations."""
+    """A struct with parameters: ``Cls.build(key, D=64)`` builds its arrays from their annotations."""
 
     if TYPE_CHECKING:  # set on each subclass that has a ``__call__``
 
         def vectorize(self, *args: Any, **kwargs: Any) -> Any: ...
+
+    @classmethod
+    def build(cls, key: Any, config: Any = None, /, **given: Any) -> Self:
+        """Build from the annotations: ``Stack.build(key, D=64, blocks=12)``, or ``Stack.build(key, config)``."""
+        return _build_root(cls, key, given, f"{cls.__name__}.build(key, ...)", config)
 
 
 def _decorate(compute: Any, is_module: bool, localns: dict[str, Any]) -> Callable[[Any], Any]:
@@ -318,8 +322,6 @@ def _default(f: Any) -> Any:
 
 _NOT_GIVEN = MISSING  # a parameter of the generated constructor that was not given
 _U32 = np.dtype("uint32")
-#: Types whose values are never keys: the first argument of a constructor is not looked at closer.
-_PLAIN: set[type] = {list, tuple, dict, int, float, bool, str, type(None)}
 
 
 def is_key(x: Any) -> bool:
@@ -333,22 +335,8 @@ def is_key(x: Any) -> bool:
         return False
 
 
-def _field_spec(cls: Any, name: str) -> Any:
-    spec = parse_owner(cls)
-    return spec.fields.get(name) if isinstance(spec, StructSpec) else None
-
-
-def _accepts(cls: Any, name: str, value: Any) -> bool:
-    """Does the annotation of field ``name`` accept ``value`` (a key given first)?"""
-    try:
-        _field_spec(cls, name).match(value, name, Env())
-    except Exception:
-        return False
-    return True
-
-
 def _constructor(cls: Any) -> None:
-    """``Cls(key, D=16, blocks=4)`` builds from the annotations; ``Cls(w, b)`` takes values."""
+    """``Cls(w, b)`` takes values: a field with an initializer must be given, a size is refused with a pointer to ``Cls.build``."""
     fields = dataclasses.fields(cls)  # all of them, by position or name (kw_only and init=False too)
     names = [f.name for f in fields]
     post_init = getattr(cls, "__post_init__", None)
@@ -357,41 +345,20 @@ def _constructor(cls: Any) -> None:
         settings = sorted((sizes | nested) - set(names))
     except Exception:  # annotations not resolvable yet (a forward reference): no sizes by name
         settings = []
-    build = _buildable(cls, fields)
-    if not fields or (not build and not settings and not any(f.default is REQUIRED for f in fields)):
+    if not fields or (not _buildable(cls, fields) and not settings and not any(f.default is REQUIRED for f in fields)):
         cls.__init__.__expex_generated__ = True  # the dataclass's own, at its speed
         return
-    accepts: dict[bool, bool] = {}  # does the first field take a (typed / raw) key as its value?
-
-    def keyed(x: Any) -> bool:
-        """Is ``x``, given first, a key that means "build" rather than the first field?"""
-        if not is_key(x):
-            if getattr(x, "dtype", None) is None and not isinstance(x, (jax.Array, np.ndarray)):
-                _PLAIN.add(type(x))  # e.g. a struct: never a key, not looked at again
-            return False
-        typed = not isinstance(x.dtype, np.dtype)
-        if typed not in accepts:
-            accepts[typed] = _accepts(cls, names[0], x)
-        return not accepts[typed]
 
     def slow(self: Any, values: tuple[Any, ...], kw: dict[str, Any]) -> None:
-        """``values``: the fields in order (``_NOT_GIVEN`` where not given); ``kw``: the rest."""
-        kw = {k: v for k, v in kw.items() if v is not _NOT_GIVEN}
-        if values[0] is not _NOT_GIVEN and keyed(values[0]):  # a field after the key, by name or position
-            kw.update({n: v for n, v in zip(names[1:], values[1:]) if v is not _NOT_GIVEN})
-            _build_root(cls, values[0], kw, f"{cls.__name__}(key, ...)", _config_slot(cls, names, kw), self)
-            return
-        given = {n: v for n, v in zip(names, values) if v is not _NOT_GIVEN}
-        if unknown := [k for k in kw if k not in names]:  # sizes, or fields of nested modules
+        """``values``: the fields in order (``_NOT_GIVEN`` where not given); ``kw``: the sizes and nested fields."""
+        if unknown := [k for k, v in kw.items() if v is not _NOT_GIVEN]:
             shown = ", ".join(f"{k}=..." for k in unknown)
             raise coded("EX303", TypeError(
                 f"{cls.__name__}() got {shown}: sizes and the fields of nested modules are taken "
-                f"only when building from a key, {cls.__name__}(key, {shown}). Given values, "
+                f"only when building from a key, {cls.__name__}.build(key, {shown}). Given values, "
                 f"pass the fields of {cls.__name__} ({', '.join(names)})."
             ))
-        if k := next((k for k in kw if k in given), None):
-            raise coded("EX303", TypeError(f"{cls.__name__}() got two values for field `{k}`."))
-        given |= kw
+        given = {n: v for n, v in zip(names, values) if v is not _NOT_GIVEN}
         for f in fields:
             if f.name not in given and (v := _default(f)) is not MISSING:
                 given[f.name] = v
@@ -402,18 +369,7 @@ def _constructor(cls: Any) -> None:
         if post_init is not None:
             post_init(self)
 
-    cls.__init__ = _generate(cls, fields, slow, keyed, settings, build, post_init)
-
-
-def _expected(cls: Any, name: str) -> Any:
-    """The class a value of field ``name`` has, if its annotation says (and it is not an array)."""
-    try:
-        s = _field_spec(cls, name)
-    except Exception:  # an annotation that does not parse: its methods say so when called
-        return None
-    if isinstance(s, (SeqSpec, StructSpec, TupleSpec, DictSpec)):
-        return getattr(s, "kind", None) or getattr(s, "cls", None) or (tuple if isinstance(s, TupleSpec) else dict)
-    return None  # matches nothing given
+    cls.__init__ = _generate(cls, fields, slow, settings, post_init)
 
 
 def _unbuilt_default(f: Any) -> bool:
@@ -438,78 +394,46 @@ def _buildable(cls: Any, fields: Any) -> bool:
     return False
 
 
-def _generate(cls: Any, fields: Any, slow: Any, keyed: Any, settings: list[str], build: bool, post_init: Any) -> Any:
+def _generate(cls: Any, fields: Any, slow: Any, settings: list[str], post_init: Any) -> Any:
     """The constructor's code (see :func:`_constructor`), compiled."""
     names = [f.name for f in fields]
-    ns: dict[str, Any] = {
-        "_expex_N": _NOT_GIVEN, "_expex_slow": slow, "_expex_keyed": keyed, "_expex_post": post_init,
-        "_expex_set": object.__setattr__, "_expex_U32": _U32, "_expex_Array": _ArrayImpl,
-        "_expex_plain": _PLAIN, "_expex_expected": _expected(cls, names[0]),
-    }  # fmt: skip
-    first = "_expex_0" if build else names[0]
-    extra = ([names[0]] if build else []) + settings
-    values = "(" + "".join(f"{n}, " for n in [first, *names[1:]]) + ")"
-    out = f"return _expex_slow(_expex_self, {values}, {{{', '.join(f'{n!r}: {n}' for n in extra)}}})"
+    ns: dict[str, Any] = {"_expex_N": _NOT_GIVEN, "_expex_slow": slow, "_expex_post": post_init, "_expex_set": object.__setattr__}
+    values = "(" + "".join(f"{n}, " for n in names) + ")"
+    out = f"return _expex_slow(_expex_self, {values}, {{{', '.join(f'{n!r}: {n}' for n in settings)}}})"
 
-    def fill(f: Any, var: str) -> str:
+    def fill(f: Any) -> str:
         if _unbuilt_default(f):
             return out
         ns[f"_expex_D_{f.name}"] = f.default_factory if f.default_factory is not MISSING else f.default
-        return f"{var} = _expex_D_{f.name}" + ("()" if f.default_factory is not MISSING else "")
+        return f"{f.name} = _expex_D_{f.name}" + ("()" if f.default_factory is not MISSING else "")
 
-    params = [f"{first}=_expex_N"] + (["/"] if build else []) + [f"{n}=_expex_N" for n in names[1:]]
-    params += (["*"] if extra and not build else []) + [f"{n}=_expex_N" for n in extra]
+    params = [f"{n}=_expex_N" for n in names] + (["*"] if settings else []) + [f"{n}=_expex_N" for n in settings]
     lines = [f"def __init__(_expex_self, {', '.join(params)}):"]
-    if settings:  # sizes or nested fields: building (or a mistake)
+    if settings:  # sizes or nested fields: a mistake, said in full
         lines += [f"    if {' or '.join(f'{n} is not _expex_N' for n in settings)}:", f"        {out}"]
-    if build:
-        lines += [
-            "    if _expex_0 is _expex_N:",
-            f"        _expex_0 = {names[0]}",  # the first field by name
-            "        if _expex_0 is _expex_N:",
-            f"            {fill(fields[0], '_expex_0')}",
-            f"    elif {names[0]} is not _expex_N:",
-            f"        {out}",
-            # a PRNG key first: build. The class the annotation expects (a list of
-            # modules, a module) is never a key; a jax array is looked at closer if uint32.
-            "    elif (_expex_c := _expex_0.__class__) is _expex_expected:",
-            "        pass",
-            "    elif _expex_c is _expex_Array:",
-            "        if _expex_0.aval.dtype is _expex_U32 and _expex_keyed(_expex_0):",
-            f"            {out}",
-            "    elif _expex_c not in _expex_plain and _expex_keyed(_expex_0):",
-            f"        {out}",
-        ]
-    else:
-        lines += [f"    if {first} is _expex_N: {fill(fields[0], first)}"]
-    lines += [f"    if {f.name} is _expex_N: {fill(f, f.name)}" for f in fields[1:]]
-    lines += [f"    _expex_set(_expex_self, {n!r}, {v})" for n, v in zip(names, [first, *names[1:]])]
+    lines += [f"    if {f.name} is _expex_N: {fill(f)}" for f in fields]
+    lines += [f"    _expex_set(_expex_self, {n!r}, {n})" for n in names]
     lines += ["    _expex_post(_expex_self)"] if post_init else []
     exec("\n".join(lines), ns)
     init = ns["__init__"]
     init.__qualname__, init.__module__ = f"{cls.__qualname__}.__init__", cls.__module__
-    init.__doc__ = (
-        f"{cls.__name__}(<field values>), or {cls.__name__}(key, <sizes and fields by name>) "
-        f"to build the arrays from their annotations."
-    )
+    init.__doc__ = f"{cls.__name__}(<field values>); {cls.__name__}.build(key, <sizes>) builds the arrays from their annotations."
     init.__expex_generated__ = True
     P = inspect.Parameter
     shown = [P("self", P.POSITIONAL_OR_KEYWORD)]
     shown += [P(f.name, P.POSITIONAL_OR_KEYWORD, default=P.empty if f.default_factory is not MISSING
                 or _unbuilt_default(f) else f.default) for f in fields]  # fmt: skip
     try:
-        init.__signature__ = inspect.Signature(shown + ([P("sizes", P.VAR_KEYWORD)] if settings else []))
+        init.__signature__ = inspect.Signature(shown)
     except ValueError:  # a default before a field without one (REQUIRED): show the code's own
         pass
     return init
 
 
 def _not_given(cls: Any, missing: list[str]) -> str:
-    generated = getattr(cls.__init__, "__expex_generated__", False)
-    how = f"{cls.__name__}(key, <sizes>)" if generated else f"expex.build({cls.__name__}, key, <sizes>)"
     return (
         f"{cls.__name__}(): {', '.join(missing)} not given. Pass them, or build every "
-        f"array from its annotation with {how}."
+        f"array from its annotation with {cls.__name__}.build(key, <sizes>)."
     )
 
 
@@ -526,14 +450,12 @@ def _sizes_and_fields(cls: Any) -> tuple[set[str], set[str], Spec]:
 
 
 def build[C](cls: type[C], key: Any, config: Any = None, /, **given: Any) -> C:
-    """Build ``cls`` from its annotations: ``expex.build(Stack, key, D=64, blocks=12)``."""
-    if not dataclasses.is_dataclass(cls):
-        raise coded("EX306", TypeError(f"expex.build: {getattr(cls, '__name__', cls)!r} is not an expex.Module class."))
-    return _build_root(cls, key, given, f"expex.build({cls.__name__}, key, ...)", config)
+    """``cls.build(key, ...)`` for the tools, which also build a struct."""
+    return _build_root(cls, key, given, f"{cls.__name__}.build(key, ...)", config)
 
 
-def _build_root(cls: Any, key: Any, given: dict[str, Any], who: str, config: Any = None, into: Any = None) -> Any:
-    """Build ``cls`` (into ``into``, from the constructor) from ``key``, the keywords and ``config``."""
+def _build_root(cls: Any, key: Any, given: dict[str, Any], who: str, config: Any = None) -> Any:
+    """Build ``cls`` from ``key``, the keywords and ``config``."""
     if not is_key(key):
         raise coded("EX303", TypeError(f"{who}: the key must be a PRNG key such as jax.random.key(0), got {describe(key)}."))
     sizes, fields, spec = _sizes_and_fields(cls)
@@ -549,7 +471,7 @@ def _build_root(cls: Any, key: Any, given: dict[str, Any], who: str, config: Any
     for n in sizes & set(given):
         env.dims[n] = int(given[n])
         env.origin[n] = f"{n}={given[n]} passed to {who}"
-    obj = _build(cls, spec, key, env, {k: v for k, v in given.items() if k not in sizes}, "", who, into)
+    obj = _build(cls, spec, key, env, {k: v for k, v in given.items() if k not in sizes}, "", who)
     _check(spec, obj, who, env)  # the whole object against its annotations, sizes shared
     return obj
 
@@ -560,11 +482,11 @@ def _star(path: str) -> str:
 
 
 def _eg(who: str, kw: str) -> str:
-    """``Stack(key, ...)`` -> ``Stack(key, D=64, ...)``: how to call ``who`` with ``kw``."""
+    """``Stack.build(key, ...)`` -> ``Stack.build(key, D=64, ...)``: how to call ``who`` with ``kw``."""
     return who.replace("...", f"{kw}, ...")
 
 
-def _build(cls: Any, spec: Any, key: Any, env: Env, given: dict[str, Any], path: str, who: str, into: Any = None) -> Any:
+def _build(cls: Any, spec: Any, key: Any, env: Env, given: dict[str, Any], path: str, who: str) -> Any:
     fields = dataclasses.fields(cls)
     specs: dict[str, Spec] = getattr(spec, "fields", {})
     values: dict[str, Any] = {}
@@ -596,7 +518,7 @@ def _build(cls: Any, spec: Any, key: Any, env: Env, given: dict[str, Any], path:
     for k, f in zip(jr.split(key, max(len(fields), 1)), fields):
         if f.name not in values:
             values[f.name] = _make(specs[f.name], f, k, env, given.get(f.name), join(path, f.name), deeper, who)
-    obj = object.__new__(cls) if into is None else into
+    obj = object.__new__(cls)
     for name, v in values.items():
         object.__setattr__(obj, name, v)
     return obj
@@ -754,19 +676,6 @@ def _misspelt(entries: dict[str, Any], known: set[str], who: str) -> None:
                 ConfigWarning,
                 skip_file_prefixes=_HERE,
             )
-
-
-def _config_slot(cls: Any, names: list[str], kw: dict[str, Any]) -> Any:
-    """``Cls(key, cfg)``: the config given after the key, taken out of ``kw``; else None."""
-    slot = names[1] if len(names) > 1 else names[0]
-    v = kw.get(slot, _NOT_GIVEN)
-    if v is _NOT_GIVEN or (entries := config_entries(v)) is None:
-        return None
-    if _accepts(cls, slot, v):
-        sizes, fields, _ = _sizes_and_fields(cls)
-        if not set(entries) & (sizes | fields):
-            return None
-    return kw.pop(slot)
 
 
 def _call_names(f: Fn) -> set[str]:

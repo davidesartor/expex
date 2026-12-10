@@ -203,7 +203,7 @@ class Tower[W](expex.Module):
 def shade_rays[S, W](tower: Tower[W], points: f32[S, W]) -> f32[W]:
     return tower(points).sum(S)                   # per point, on S points: mapped
 
-tower = Tower(jr.key(0), W=16, blocks=6)
+tower = Tower.build(jr.key(0), W=16, blocks=6)
 points = jr.normal(jr.key(1), (32, 8, 16))        # 32 rays of 8 points
 
 out = shade_rays(tower, points)

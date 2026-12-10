@@ -90,7 +90,7 @@ class _Fits:
                 cache[key] = None
             except BaseException as x:
                 msg = str(x).splitlines()[0] if str(x) else type(x).__name__
-                cache[key] = (f"a new field of {e.ref} would be built from the key with the others, but {e.ref}(key, ...) "
+                cache[key] = (f"a new field of {e.ref} would be built from the key with the others, but {e.ref}.build(key, ...) "
                               f"cannot be: {msg} Give it an initializer default in the source, or pick another module.")  # fmt: skip
         return cache[key]
 
@@ -330,7 +330,7 @@ class _Edits(_Fits):
             src = g.nodes[u]
             edits.append(self._field_line(g, name, ann, [src.field if src.kind == "call" and not g.list_call(src) else None]))
             what = f"insert {name}: {ann} between {src.label} and {g.nodes[s.node].label}"
-            notes.append(f"{name} is built from the key like the other modules ({e.ref}(key, ...) needs no default)")
+            notes.append(f"{name} is built from the key like the other modules ({e.ref}.build(key, ...) needs no default)")
             if loop is not None:
                 notes.append(f"inside the loop: self.{name} runs on every iteration, and is one module shared by all of "
                              f"them (its parameters are not per iteration)")  # fmt: skip
