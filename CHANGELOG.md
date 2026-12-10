@@ -66,6 +66,8 @@ JAX 0.12.
 - What a call mapped by itself is on record: `expex.tools.explain(f).mapped`, and
   `vectorize="warn"` (the decorator, `expex.config.vectorize`, `EXPEX_VECTORIZE=warn`)
   raises a `BatchWarning` naming each argument and its batch axes.
+- An `@expex.fn` pickles by name, as a function does, and a bound method with its
+  instance; `copy.copy(f)` is a separate function with the same options.
 - An `@expex.fn` is compiled on its first call (`expex.config.jit`), with the static
   arguments read from the signature; `jit=`, `remat=`, `donate=("state",)` (parameter
   names) and `expex.config.compile_cache = path`.

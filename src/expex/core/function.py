@@ -6,6 +6,7 @@ import functools
 import inspect
 import os
 import re
+import sys
 import textwrap
 import types
 import typing
@@ -1028,6 +1029,19 @@ class Fn(Generic[P, R]):
             return self
         return BoundFn(self, obj)
 
+    def __reduce_ex__(self, protocol: typing.SupportsIndex, /) -> str | tuple[Any, ...]:
+        """Pickled by name, as a function is, when the name leads back to this object."""
+        found: Any = sys.modules.get(getattr(self.raw, "__module__", ""))
+        for part in self.name.split("."):
+            found = getattr(found, part, None)
+        return self.name if found is self else super().__reduce_ex__(protocol)
+
+    def __copy__(self) -> "Fn[P, R]":
+        """A separate ``Fn`` of the same function, whose options can change apart."""
+        out = object.__new__(type(self))
+        vars(out).update(vars(self))
+        return out
+
     def __repr__(self) -> str:
         return f"<fn {self.signature}>"
 
@@ -1059,6 +1073,13 @@ class BoundFn(Generic[P, R]):
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.fn, name)
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        """Pickled as the instance and the method's name when that leads back here, else as its two parts."""
+        method = self.fn.name.rpartition(".")[2]
+        if getattr(type(self.obj), method, None) is self.fn:
+            return getattr, (self.obj, method)
+        return BoundFn, (self.fn, self.obj)
 
     def __repr__(self) -> str:
         return f"<bound {self.fn!r} of {type(self.obj).__name__}>"

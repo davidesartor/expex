@@ -90,6 +90,9 @@ repeat(jnp.ones(3), 4, 0.5).shape                       # (12,)
 | `compute_dtype=jnp.bfloat16` | [mixed precision](#mixed-precision): the body computes in bf16, the annotations keep the storage dtype |
 | `passes={"scan_layers": {"unroll_max": 16}}` | [lowering passes](performance.md) of its own, over `expex.config.passes` |
 
+An `@expex.fn` pickles by name, as a plain function does (`pickle`,
+`copy.deepcopy`, `multiprocessing`), and a bound method with its instance.
+
 Static arguments (for `jit` and `remat`) are the ones with plain Python types
 (`int`, `str`, tuples, callables, enums) and `Static[...]`; arrays and `float`
 numbers are traced, so a new learning rate does not recompile. A compiled
