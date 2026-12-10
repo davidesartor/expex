@@ -104,6 +104,11 @@ def test_the_prover_treats_it_as_a_constant():
     assert not report.ok and "axis 0 should be R, which is fixed at 6, but is 5" in str(report)
 
 
+def test_the_decorator_takes_options_not_sizes():
+    with pytest.raises(TypeError, match="unexpected keyword argument 'Rows'"):
+        fn(Rows=6)  # type: ignore[call-overload]
+
+
 def test_a_global_of_the_same_name_is_not_used():
     assert R == 3 and rows_sum(jnp.ones((6, 7))).shape == (6,)
 

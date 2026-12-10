@@ -28,7 +28,6 @@ def fn(
     rewrite_control_flow: bool | None = None,
     compute_dtype: Any = None,
     passes: dict[str, Any] | None = None,
-    **sizes: int,
 ) -> Callable[[Callable[P, R]], Fn[P, R]]: ...
 def fn(
     f: Any = None,
@@ -43,7 +42,6 @@ def fn(
     rewrite_control_flow: bool | None = None,
     compute_dtype: Any = None,
     passes: dict[str, Any] | None = None,
-    **sizes: int,
 ) -> Any:
     """Make a function's shape annotations real."""
     if isinstance(remat, str) and remat not in _POLICIES:
@@ -53,11 +51,9 @@ def fn(
     def make(raw: Callable[..., Any]) -> Any:
         flags: dict[str, Any] = {}
         own = compute_dtype
-        fixed = sizes
         if isinstance(raw, Fn):
             flags = {"auto_vectorize": raw.auto_vectorize, "jit": raw.jit, "donate": raw.donate, "passes": raw.passes}
             own = raw.compute_dtype if own is None else own
-            fixed = {**{k: d.size for k, d in raw.fixed.items()}, **sizes}
             REGISTRY.discard(raw)
             raw = raw.raw
         elif (inner := getattr(raw, "__wrapped__", None)) is not None and (vectorize or returns_random(raw) or getattr(inner, "random", False)):
@@ -67,7 +63,7 @@ def fn(
                 f"compiled once and repeat): put @expex.fn directly on the function, with "
                 f"remat=..., which handles random functions, and let it compile."
             ))
-        out = Fn(raw, in_prover=in_prover, rewrite_control_flow=rewrite_control_flow, examples=examples, sizes=fixed)
+        out = Fn(raw, in_prover=in_prover, rewrite_control_flow=rewrite_control_flow, examples=examples)
         vars(out).update(flags)
         if own is not None:
             precision.install(out, own)

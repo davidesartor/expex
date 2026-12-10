@@ -140,13 +140,15 @@ print(expex.tools.prove(running_mean))                    # proved for all sizes
   prover the sizes are symbolic, so code built from them is proved for all sizes.
 - `Dim` classes and variadics (`*B`, a tuple of sizes) work the same way.
 
-A size can also be fixed by the decorator, which instantiates the function
-at that size, as a const generic: `@expex.fn(Rows=6)` makes `Rows` 6 in the
-annotations and the body, and it is not a type parameter:
+A size can also be fixed in the signature, as a const generic: the bound
+`Rows: Literal[6]` makes `Rows` 6 in the annotations and the body, and no
+argument chooses it:
 
 ```python
-@expex.fn(Rows=6, Cols=7)
-def drop[B](board: i32[B, Rows, Cols], col: i32[B]) -> i32[B, Rows, Cols]:
+from typing import Literal
+
+@expex.fn
+def drop[B, Rows: Literal[6], Cols: Literal[7]](board: i32[B, Rows, Cols], col: i32[B]) -> i32[B, Rows, Cols]:
     def one(b, c):
         row = Rows - 1 - (b != 0).sum(Rows)[c]       # a size, and an axis
         return b.at[row, c].set(1)
@@ -163,12 +165,10 @@ ShapeError: drop(): argument `board` does not match its annotation.
 ```
 
 The prover treats `Rows` as the constant 6, and `expex.tools.cost` and the diagrams
-list it as `Rows (= 6)`. Type checkers do not know the decorator's names, so
-they flag `Rows` as undefined; a type parameter with a default fixes a size
-too, in a form they accept (`def drop[B, Rows = Literal[6]]`). A class's fixed sizes (`class Board[Rows = 6, Cols = 7]`)
+list it as `Rows (= 6)`. A default fixes a size too (`def drop[B, Rows = 6]`).
+A class's fixed sizes (`class Board[Rows = 6, Cols = 7]`)
 are fixed in its fields and its methods; building one from a key takes only its
-other sizes. Python wants parameters with defaults last; a fixed size written as
-a bound, `Rows: Literal[6]`, can go anywhere.
+other sizes. Python wants parameters with defaults last; a bound can go anywhere.
 
 Type checkers want a default to be a type, so they flag the `def` line of
 `Rows = 6` (only that line; calls are still checked). Two spellings pass

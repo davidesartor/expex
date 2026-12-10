@@ -1342,7 +1342,7 @@ or name the axis. For an f-string, compute the size in the annotation:
 
 ### EX412 · A declared size is never used
 
-A type parameter, or a size fixed by the decorator, that appears neither in the
+A type parameter that appears neither in the
 signature nor in the body is a typo or a leftover.
 
 ```python

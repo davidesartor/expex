@@ -15,7 +15,7 @@ JAX 0.12.
 - Under `jax.jit` the checks run once, while tracing: the compiled program is the one
   plain JAX gives.
 - Sizes are type parameters (`def f[B, T, D]`). Derived sizes (`f32[T + 1]`,
-  `f32[heads, D // heads]`), fixed sizes (`def f[Rows = 6]`, `@expex.fn(Rows=6)`),
+  `f32[heads, D // heads]`), fixed sizes (`def f[Rows: Literal[6]]`, `def f[Rows = 6]`),
   `*Rest`, `Literal`, `Dim` classes; `/` and `**` on sizes are refused.
 - An int argument annotated with a size is that size (`heads: H`, `grid: tuple[H, W]`),
   and a product (`f32[T, H * K]`) is solved for the factor still unknown.
