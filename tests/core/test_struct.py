@@ -263,7 +263,7 @@ def test_an_int_field_annotated_with_a_size_is_that_size():
 
         def __call__[T](self, x: f32[T, H * K]) -> f32[H, T, K]:
             y: f32[T, H * K] = x @ self.wq
-            return y.rearrange(H, T, K)
+            return expex.rearrange(y, to=(H, T, K))
 
     for given, heads, k in (({"K": 4}, 2, 4), ({"heads": 4, "K": 2}, 4, 2), ({"H": 4, "K": 2}, 4, 2)):
         m = Attention(jr.key(0), **given)
@@ -281,7 +281,7 @@ def test_a_field_size_and_an_assert_give_the_remaining_size():
         def __call__[T](self, x: f32[T, D]) -> f32[H, T, K]:
             assert D == H * K
             y: f32[T, D] = x @ self.wq
-            return y.rearrange(H, T, K)
+            return expex.rearrange(y, to=(H, T, K))
 
     m = Attention(jr.key(0), D=8)
     assert m(jnp.ones((3, 8))).shape == (2, 3, 4)

@@ -160,21 +160,6 @@ class _Exprs(ast.NodeTransformer):
                         ast.Tuple(elts=variables, ctx=ast.Load()), _grouped(to), self.site(node),
                     )  # fmt: skip
                 return ast.copy_location(self._with_call(call), node)
-        if (
-            isinstance(node.func, ast.Attribute)
-            and node.func.attr == "rearrange"
-            and node.args
-            and not node.keywords
-            and all(self._axis_group(a) for a in node.args)
-            and any(isinstance(n, ast.Name) and n.id in self.axis_names for a in node.args for n in ast.walk(a))
-        ):
-            # x.rearrange(H, T, K): as expex.rearrange(x, to=(H, T, K))
-            self.named += 1
-            x = node.func.value
-            var = _constant(self._var(_operand_name(x)) or self._names(x))
-            to = _grouped(ast.Tuple(elts=list(node.args), ctx=ast.Load()))
-            call = _call("rearrange_", self.visit(x), var, to, self.site(node))
-            return ast.copy_location(self._with_call(call), node)
         if self.axis_names and analysis.named_axes_call(node, self.axis_names):
             # axis positions keep the names; everything else is visited as usual
             method = isinstance(node.func, ast.Attribute) and node.func.attr in axes.AXIS_METHODS
@@ -207,12 +192,6 @@ class _Exprs(ast.NodeTransformer):
             node.func = ast.copy_location(_flow_attr(node.func.id + "_"), node.func)
         return node
 
-    def _axis_group(self, e: ast.expr) -> bool:
-        """Is ``e`` a name, or a product of names (``H * K``)?"""
-        if isinstance(e, ast.BinOp) and isinstance(e.op, ast.Mult):
-            return self._axis_group(e.left) and self._axis_group(e.right)
-        return isinstance(e.value if isinstance(e, ast.Starred) else e, ast.Name)
-
     def _names(self, e: ast.expr | None) -> tuple[str, ...] | None:
         """The axis names of an expression, when its syntax says: an einsum or rearrange's ``to``,
         also through ``jnp.where`` and arithmetic (``jnp.where(m, expex.einsum(..., to=X), -inf)``)."""
@@ -222,8 +201,6 @@ class _Exprs(ast.NodeTransformer):
             to = next((k.value for k in e.keywords if k.arg == "to"), None) if self._by_name(e.func) else None
             if isinstance(e.func, ast.Attribute) and e.func.attr in ("einsum_", "rearrange_") and len(e.args) > 2:
                 to = e.args[2]  # already rewritten
-            if isinstance(e.func, ast.Attribute) and e.func.attr == "rearrange" and e.args and not e.keywords:
-                to = ast.Tuple(elts=list(e.args), ctx=ast.Load())  # x.rearrange(H, T, K)
             if to is not None:
                 elts = to.elts if isinstance(to, (ast.Tuple, ast.List)) else [to]
                 names = tuple(x.id for x in elts if isinstance(x, ast.Name))

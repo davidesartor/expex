@@ -39,7 +39,7 @@ class Attention[D]:
     def split[T](self, x: f32[T, D]) -> f32[H, T, K]:
         H, K = self.heads, D // self.heads
         assert D % self.heads == 0
-        return x.rearrange(H, T, K)  # D is split into H, K
+        return expex.rearrange(x, to=(H, T, K))  # D is split into H, K
 
     @staticmethod
     @expex.fn
@@ -52,7 +52,7 @@ class Attention[D]:
     def __call__[T, H, K](self, x: f32[T, D]) -> f32[T, D]:
         q, k, v = self.split(x @ self.wq), self.split(x @ self.wk), self.split(x @ self.wv)
         out: f32[H, T, K] = Attention.causal(q, k, v)  # mapped over heads
-        return out.rearrange(T, D) @ self.wo  # H, K are merged back into D
+        return expex.rearrange(out, to=(T, D)) @ self.wo  # H, K are merged back into D
 
 
 @expex.module

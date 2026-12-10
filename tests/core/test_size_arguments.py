@@ -98,8 +98,8 @@ def test_size_arguments_in_the_signature():
 def test_a_tuple_of_sizes_names_the_axes():
     @fn
     def patches[H, W, P, Q, C](x: f32[H * P, W * Q, C], grid: tuple[H, W]) -> f32[H * W, P * Q * C]:
-        y = x.rearrange(H, P, W, Q, C)
-        return y.rearrange(H * W, P * Q * C)
+        y = expex.rearrange(x, to=(H, P, W, Q, C))
+        return expex.rearrange(y, to=(H * W, P * Q * C))
 
     assert patches(jnp.ones((4, 6, 3)), (2, 3)).shape == (6, 12)
     assert expex.tools.prove(patches).ok
@@ -109,7 +109,7 @@ def test_a_leading_assert_gives_the_size_it_determines():
     @fn
     def heads_of[T, D, H, K](x: f32[T, D], heads: H) -> f32[H, T, K]:
         assert D == H * K
-        return x.rearrange(H, T, K)
+        return expex.rearrange(x, to=(H, T, K))
 
     @fn
     def half[T, K](x: f32[T]) -> f32[K]:
@@ -129,11 +129,11 @@ def test_a_leading_assert_gives_the_size_it_determines():
 def test_axis_names_pass_through_elementwise_calls():
     @fn
     def squash[T, H, K](x: f32[T, H * K], heads: H) -> f32[H, T, K]:
-        return jnp.tanh(x * 2).rearrange(H, T, K)
+        return expex.rearrange(jnp.tanh(x * 2), to=(H, T, K))
 
     @fn
     def flip[T, D](x: f32[T, D]) -> f32[D, T]:
-        return jax.nn.relu(-x).rearrange(D, T)
+        return expex.rearrange(jax.nn.relu(-x), to=(D, T))
 
     assert squash(jnp.ones((3, 8)), 2).shape == (2, 3, 4)
     assert flip(jnp.ones((3, 3))).shape == (3, 3)

@@ -191,18 +191,17 @@ def attention[B, T, S, D](q: f32[B, T, D], k: f32[B, S, D]) -> f32[B, T, S]:
 def heads[T, D](x: f32[T, D], n: int) -> f32[H, T, K]:
     H, K = n, D // n
     assert D % n == 0
-    return x.rearrange(H, T, K)      # D split into H, K; T moved
+    return expex.rearrange(x, to=(H, T, K))      # D split into H, K; T moved
 ```
 
 Each operand's names come from its annotation, or from its sizes when they
 are unambiguous; repeated names are matched, as in `jnp.einsum`. To give an
 axis a second name (self-attention: keys along `S`), annotate a copy:
-`keys: f32[B, S, D] = x`. `x.rearrange(...)` moves axes, splits one into several
+`keys: f32[B, S, D] = x`. `expex.rearrange` moves axes, splits one into several
 new ones, or merges several into one new one. A product axis is split into its
 factors and merged back by writing the product: with `x: f32[T, H * K]`,
-`x.rearrange(H, T, K)` and then `.rearrange(T, H * K)`. Arrays get the method
-only inside an `@expex.fn`; `expex.rearrange(x, to=(H, T, K))` is the same
-operation as a function, for code a type checker reads.
+`to=(H, T, K)` and then `to=(T, H * K)`. Like `expex.einsum`, it finds axes by
+name, so it works only inside an `@expex.fn`.
 
 A size argument may have a default (`heads: H = 2`), and a tuple of ints sets
 several sizes at once:
@@ -210,7 +209,8 @@ several sizes at once:
 ```python
 @expex.fn
 def patches[H, W, P, Q, C](x: f32[H * P, W * Q, C], grid: tuple[H, W]) -> f32[H * W, P * Q * C]:
-    return x.rearrange(H, P, W, Q, C).rearrange(H * W, P * Q * C)
+    cells = expex.rearrange(x, to=(H, P, W, Q, C))
+    return expex.rearrange(cells, to=(H * W, P * Q * C))
 
 patches(jnp.ones((4, 6, 3)), (2, 3)).shape       # (6, 12)
 ```
@@ -222,7 +222,7 @@ need not be in the signature:
 @expex.fn
 def heads_of[T, D, H, K](x: f32[T, D], heads: H) -> f32[H, T, K]:
     assert D == H * K                # K is D // H, or an error if H does not divide D
-    return x.rearrange(H, T, K)
+    return expex.rearrange(x, to=(H, T, K))
 ```
 
 ## Proofs without data

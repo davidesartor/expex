@@ -203,7 +203,7 @@ where a reader looks for them. expex rewrites the body so that these names
 mean something there too: as a value, `D` is its size in this call
 (`jnp.zeros(D)`, `range(T)`, `xz[:, :E]`); as an axis argument, it is that
 axis (`x.mean(T)`, `axis=T`). Contractions and reshapes name only their
-result: `expex.einsum(q, k, to=(B, T, S))`, `x.rearrange(H, T, K)`.
+result: `expex.einsum(q, k, to=(B, T, S))`, `expex.rearrange(x, to=(H, T, K))`.
 The sizes are bound when the arguments are checked, so under the prover the
 same names are symbols, and code built from them is proved for all sizes.
 
@@ -590,7 +590,7 @@ faster, below 1x slower.
 - **[Vision Transformer](https://github.com/google-research/vision_transformer) ViT** (`examples/vit/`):
   the image size is in the model's signature (`image: f32[GH * P, GW * Q, C]`:
   a grid of GH x GW patches of P x Q pixels), and the image is cut into patches
-  by naming the axes it splits into (`image.rearrange(GH, P, Wpx, C)`,
+  by naming the axes it splits into (`expex.rearrange(image, to=(GH, P, Wpx, C))`,
   then `to=(GH, GW, P, Q, C)`) and contracted with the patch kernel by name,
   with no convolution, reshape chain or einops string. A leading `assert Hpx % P
   == 0 and Wpx % Q == 0` states that patches are whole. Heads are contracted by

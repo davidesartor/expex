@@ -42,13 +42,13 @@ def attend(q, k, v, heads):
 # expex
 @expex.fn
 def attend[T, S, H, K](q: f32[T, H * K], k: f32[S, H * K], v: f32[S, H * K], heads: H) -> f32[T, H * K]:
-    qh = q.rearrange(H, T, K)
-    kh = k.rearrange(H, S, K)
-    vh = v.rearrange(H, S, K)
+    qh = expex.rearrange(q, to=(H, T, K))
+    kh = expex.rearrange(k, to=(H, S, K))
+    vh = expex.rearrange(v, to=(H, S, K))
     scores: f32[H, T, S] = expex.einsum(qh, kh, to=(H, T, S)) / jnp.sqrt(K)
     weights: f32[H, T, S] = jax.nn.softmax(scores, axis=S)
     out = expex.einsum(weights, vh, to=(H, T, K))
-    return out.rearrange(T, H * K)
+    return expex.rearrange(out, to=(T, H * K))
 ```
 
 `heads: H` makes the argument the size `H`, and `K` is solved from each `H * K`

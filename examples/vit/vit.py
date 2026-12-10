@@ -8,7 +8,7 @@ what changes is how it is written:
   size K), so shapes are checked on every call and proved for all sizes:
   `python -m expex examples/vit/vit.py`
 - an image is cut into patches by naming the axes it is split into
-  (`image.rearrange(GH, P, Wpx, C)`), and heads are contracted by
+  (`expex.rearrange(image, to=(GH, P, Wpx, C))`), and heads are contracted by
   axis name (`expex.einsum(q, k, to=(H, T, S))`): no einops strings, no
   reshape/transpose chains
 - the image size is in the model's signature (`f32[GH * P, GW * Q, C]`), with
@@ -55,8 +55,8 @@ class PatchEmbed[P, Q, C, D]:
     def __call__[Hpx, Wpx](self, image: f32[Hpx, Wpx, C]) -> f32[GH, GW, D]:
         GH, GW = Hpx // P, Wpx // Q
         assert Hpx % P == 0 and Wpx % Q == 0
-        rows = image.rearrange(GH, P, Wpx, C)
-        patches = rows.rearrange(GH, GW, P, Q, C)
+        rows = expex.rearrange(image, to=(GH, P, Wpx, C))
+        patches = expex.rearrange(rows, to=(GH, GW, P, Q, C))
         return expex.einsum(patches, self.kernel, to=(GH, GW, D)) + self.bias
 
 
@@ -132,7 +132,7 @@ class ViT[GH, GW, P, Q, C, D, H, K, F, Classes]:
     def __call__(self, image: f32[GH * P, GW * Q, C]) -> f32[Classes]:
         N = GH * GW
         grid: f32[GH, GW, D] = self.embed(image) + self.pos
-        x = jnp.concatenate([(self.cls + self.cls_pos)[None], grid.rearrange(N, D)])
+        x = jnp.concatenate([(self.cls + self.cls_pos)[None], expex.rearrange(grid, to=(N, D))])
         return self.encoder(x)[0] @ self.head + self.head_bias
 
     def loss(self, image: f32[GH * P, GW * Q, C], label: Int) -> f32:

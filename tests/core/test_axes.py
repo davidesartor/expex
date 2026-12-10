@@ -246,20 +246,20 @@ def test_rearrange_by_names():
     assert jnp.array_equal(swap(x), x.T)
 
 
-def test_rearrange_is_a_method_of_arrays():
+def test_rearrange_under_jit_and_of_an_einsum_result():
     @fn
     def swap[B, T](x: f32[B, T]) -> f32[T, B]:
-        return x.rearrange(T, B)
+        return expex.rearrange(x, to=(T, B))
 
     @fn
     def split[T, D](x: f32[T, D], heads: int) -> f32[H, T, K]:
         H, K = heads, D // heads
         assert D % heads == 0
-        return x.rearrange(H, T, K)
+        return expex.rearrange(x, to=(H, T, K))
 
     @fn
     def gram[T, S, D](q: f32[T, D], k: f32[S, D]) -> f32[S, T]:
-        return expex.einsum(q, k, to=(T, S)).rearrange(S, T)  # the names of the einsum result
+        return expex.rearrange(expex.einsum(q, k, to=(T, S)), to=(S, T))  # the names of the einsum result
 
     x = jnp.arange(40.0).reshape(5, 8)
     assert jnp.array_equal(swap(x), x.T) and expex.tools.prove(swap).ok
@@ -271,20 +271,20 @@ def test_rearrange_is_a_method_of_arrays():
 def test_rearrange_product_axes():
     @fn
     def split[T, H, K](x: f32[T, H * K], heads: H) -> f32[H, T, K]:
-        return x.rearrange(H, T, K)
+        return expex.rearrange(x, to=(H, T, K))
 
     @fn
     def merge[H, T, K](h: f32[H, T, K]) -> f32[T, H * K]:
-        return h.rearrange(T, H * K)
+        return expex.rearrange(h, to=(T, H * K))
 
     @fn
     def regroup[T, H, K](x: f32[T, H * K], heads: H) -> f32[T * H, K]:
-        y = x.rearrange(K, T * H)  # a product in the result keeps its names
+        y = expex.rearrange(x, to=(K, T * H))  # a product in the result keeps its names
         return expex.rearrange(y, to=(T * H, K))
 
     @fn
     def no_size[T, D](x: f32[T, D]) -> f32[T, D]:
-        return x.rearrange(T, H, K)
+        return expex.rearrange(x, to=(T, H, K))
 
     x = jnp.arange(40.0).reshape(5, 8)
     assert jnp.array_equal(split(x, 2), x.reshape(5, 2, 4).transpose(1, 0, 2)) and expex.tools.prove(split).ok

@@ -54,8 +54,8 @@ class _Mutation(_Pass):
             return None
         f = call.func
         chain = [t for t in ast.walk(f) if isinstance(t, ast.Attribute)]
-        if any(t.attr == "at" for t in chain) or (isinstance(f, ast.Attribute) and f.attr == "rearrange"):
-            return None  # `x.at[i].set(v)` and `x.rearrange(...)` are the array's own
+        if any(t.attr == "at" for t in chain):
+            return None  # `x.at[i].set(v)` is the array's own
         base = (_path(f) or [f])[0]
         if isinstance(base, ast.Name) and base.id not in self.locals:
             if base.id == FLOW or (isinstance(f, ast.Name) and hasattr(builtins, f.id) and f.id not in self.shadowed):

@@ -385,7 +385,7 @@ def _operand_names(x: Any, var: str | None, env: Any, fn: Any, site: str) -> lis
 
 
 def rearrange(x: Any, *, to: Any) -> Any:
-    """Move, split and merge axes by name: ``x.rearrange(H, T, K)`` in an ``@fn``, or with ``to=``."""
+    """Move, split and merge axes by name, in an ``@fn``: ``expex.rearrange(x, to=(H, T, K))``."""
     return rearrange_(x, None, to, "expex.rearrange")
 
 

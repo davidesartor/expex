@@ -26,10 +26,10 @@ JAX 0.12.
   before the body runs and assumed by the prover; an equality gives the size it
   determines (`assert D == H * K`); annotated locals (`h: f32[B, D] = ...`) are checked
   too.
-- `expex.einsum(q, k, to=(B, T, S))` and `x.rearrange(H, T, K)` by axis name; a product
-  axis (`f32[T, H * K]`) is split into its factors and merged back
-  (`x.rearrange(T, H * K)`). Axis names pass through elementwise calls
-  (`jnp.tanh(x).rearrange(H, T, K)`).
+- `expex.einsum(q, k, to=(B, T, S))` and `expex.rearrange(x, to=(H, T, K))` by axis name;
+  a product axis (`f32[T, H * K]`) is split into its factors and merged back
+  (`to=(T, H * K)`). Axis names pass through elementwise calls
+  (`expex.rearrange(jnp.tanh(x), to=(H, T, K))`).
 - Every error has a code (`EX101`), `e.code`, and a link to its section of
   `docs/errors.md`.
 - jaxtyping annotations (`Float[Array, "b t"]`) are read as they are.
