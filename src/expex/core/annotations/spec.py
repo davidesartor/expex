@@ -802,7 +802,7 @@ def _bind_params(cls: type, params: Any, dims: tuple[Any, ...]) -> dict[Any, Any
     var = [i for i, p in enumerate(params) if isinstance(p, typing.TypeVarTuple)]
     if len(var) > 1:
         raise coded("EX401", TypeError(f"{cls.__name__} has more than one variadic type parameter"))
-    if not var:  # class Board[B, Rows = 6]: Board[N] leaves the fixed sizes out
+    if not var:  # class Board[B, Rows = Literal[6]]: Board[N] leaves the fixed sizes out
         given = list(dims)
         for p in params[len(dims):]:
             if not (isinstance(p, typing.TypeVar) and isinstance(d := param_dim(p), DConst)):
@@ -816,7 +816,7 @@ def _bind_params(cls: type, params: Any, dims: tuple[Any, ...]) -> dict[Any, Any
         ))
     if not var:
         out = dict(zip(params, dims))
-        for p, d in out.items():  # Board[N, 6] for class Board[B, Rows = 6]: Rows, fixed at 6
+        for p, d in out.items():  # Board[N, 6] for class Board[B, Rows: Literal[6]]: Rows, fixed at 6
             fixed_at = param_dim(p) if isinstance(p, typing.TypeVar) else None
             if isinstance(fixed_at, DConst) and isinstance(d, DConst):
                 if d.value != fixed_at.value:
@@ -1045,7 +1045,7 @@ def parse(ann: Any, subst: dict[Any, Any] | None = None, _stack: tuple[type, ...
             else:
                 # Unparametrised generic: its dims are private to this value.
                 for p in params:
-                    if isinstance(p, typing.TypeVar):  # a fixed one (R = 6) is R everywhere
+                    if isinstance(p, typing.TypeVar):  # a fixed one (R: Literal[6]) is R everywhere
                         inner[p] = param_dim(p, f"{cls.__name__}.{p.__name__}")
                     elif isinstance(p, typing.TypeVarTuple):
                         inner[p] = (DVar(f"{cls.__name__}.{p.__name__}"),)
@@ -1104,7 +1104,7 @@ def fields(spec: Spec, value: Any, path: str = "") -> Iterator[tuple[str, Spec, 
 
 
 def fixed_sizes(*specs: Spec) -> dict[str, int]:
-    """The named fixed sizes in ``specs`` (``def f[R = 6]``, ``class RGB(Dim, size=3)``), for listing as ``R (= 6)``."""
+    """The named fixed sizes in ``specs`` (``def f[R: Literal[6]]``, ``class RGB(Dim, size=3)``), for listing as ``R (= 6)``."""
     out: dict[str, int] = {}
 
     def visit(d: Any) -> Any:

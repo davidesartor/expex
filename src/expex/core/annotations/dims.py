@@ -139,7 +139,7 @@ class DimError(TypeError):
 
 
 def param_dim(tp: Any, name: str | None = None) -> Any:
-    """A type parameter as a dimension: fixed (``R = 6``, as ``R``), or a size named ``name``."""
+    """A type parameter as a dimension: fixed (``R: Literal[6]``, as ``R``), or a size named ``name``."""
     from .sym import fixed_param
 
     dim = fixed_param(tp)
@@ -152,13 +152,13 @@ def parse_dim(item: Any, subst: dict[Any, Any]) -> Any:
     from .sym import Sym
 
     if isinstance(item, Sym):  # written in the annotation: T, D // heads, self.heads
-        if item.size is not None:  # def f[R = 6]: R, or R + 1, a fixed size
+        if item.size is not None:  # def f[R: Literal[6]]: R, or R + 1, a fixed size
             return DConst(item.size, item.src)
         return DName(item.src) if item.is_dim else DExpr(Expr(item.src))
     if item in subst if _hashable(item) else False:
         return subst[item]
     if isinstance(item, typing.TypeVar):
-        return param_dim(item)  # def f[R = 6]: R is fixed at 6
+        return param_dim(item)  # def f[R: Literal[6]]: R is fixed at 6
     if isinstance(item, typing.TypeVarTuple):
         return DVar(item.__name__)
     origin = typing.get_origin(item)
@@ -192,7 +192,7 @@ def parse_dim(item: Any, subst: dict[Any, Any]) -> Any:
     if type(item) is slice:  # f32[R:6]
         raise coded("EX404", DimError(
             f"{_slice_src(item)} is not a valid dimension. A fixed size is declared with the "
-            f"type parameters, def f[R = 6](...) (or R = Literal[6] for type checkers), "
+            f"type parameters, def f[R: Literal[6]](...), "
             f"and written as plain R in the annotations."
         ))
     if isinstance(item, str):

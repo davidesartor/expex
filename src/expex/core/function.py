@@ -375,7 +375,7 @@ class Fn(Generic[P, R]):
         # sizes defined in the body (H = heads) are names in the annotations
         defined = getattr(self._impl, "__expex_defs__", {})
         self._localns.update({n: typing.TypeVar(n) for n in defined})  # type: ignore[misc]  # pyright: ignore[reportGeneralTypeIssues]
-        sym.fixed_params(raw)  # def f[R = 6]: a default or bound that is not a size raises here
+        sym.fixed_params(raw)  # def f[R: Literal[6]]: a default or bound that is not a size raises here
         anns = _annotations(raw, self._localns)
         # Annotations that could not be evaluated yet (a forward reference to the
         # class being defined, say) are retried at the first call.
@@ -895,7 +895,7 @@ class Fn(Generic[P, R]):
         tps = getattr(self.raw, "__type_params__", ())
         head = getattr(self.raw, "__name__", self.name)
         if tps:
-            head += "[" + ", ".join(sym.param_head(t) for t in tps) + "]"  # B, *B, R = 6
+            head += "[" + ", ".join(sym.param_head(t) for t in tps) + "]"  # B, *B, R: Literal[6]
         parts = []
         for n, p in self.params.items():
             star = {inspect.Parameter.VAR_POSITIONAL: "*", inspect.Parameter.VAR_KEYWORD: "**"}.get(p.kind, "")

@@ -852,7 +852,7 @@ class _Figure:
                 continue
             parts.append(f"{name} = len({m['lists'][name]})" if name in m.get("lists", {}) else name)
         parts += [f"{k} = {v}" for k, v in m.get("given", {}).items()]
-        parts += [f"{k} (= {v})" for k, v in m.get("fixed", {}).items()]  # def f[R = 6]: drawn as 6
+        parts += [f"{k} (= {v})" for k, v in m.get("fixed", {}).items()]  # def f[R: Literal[6]]: drawn as 6
         where = f"   drawn where {', '.join(m['assumed'])}" if m.get("assumed") else ""
         return " · ".join(parts) + where
 

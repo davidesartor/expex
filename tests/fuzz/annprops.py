@@ -3,7 +3,7 @@
 ``case(seed)`` draws an annotation (a dtype, some axes, maybe a wrapper: ``| None``,
 ``tuple[...]``, ``list[...]``, ``dict[str, ...]``, quotes), defines
 
-    def f[T, D, R = 4](a: <annotation>, t: f32[T], d: f32[D], n: int): ...
+    def f[T, D, R: Literal[4]](a: <annotation>, t: f32[T], d: f32[D], n: int): ...
 
 and calls it with a value that matches and with values that are wrong in one way
 (an axis one longer, a missing axis, another dtype). The matching call must pass
@@ -21,7 +21,7 @@ import linecache
 import random
 import itertools
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 import jax.numpy as jnp
 import numpy as np
@@ -56,7 +56,7 @@ def define(src: str, ns: dict[str, Any]) -> Any:
 
 
 def namespace(drop: str | None = None) -> dict[str, Any]:
-    ns: dict[str, Any] = {"jnp": jnp, "expex": expex}
+    ns: dict[str, Any] = {"jnp": jnp, "expex": expex, "Literal": Literal}
     for name in ("f32", "i32", "f16", "Float", "Int", "Num", "Bool"):
         if name != drop:
             ns[name] = getattr(expex.types if name == "Num" else expex, name)
@@ -133,11 +133,11 @@ def case(seed: int) -> Case:
     drop = None
     if rng.random() < 0.15:
         drop = text.split("[")[0]
-    src = f"def f[T, D, R = 4](a: {ann}, t: f32[T], d: f32[D], n: int):\n    return a\n"  # R: a fixed size
+    src = f"def f[T, D, R: Literal[4]](a: {ann}, t: f32[T], d: f32[D], n: int):\n    return a\n"  # R: a fixed size
     if wrap == "local":  # an annotated local variable, checked when the line runs
         quoted = rng.random() < 0.3
         local = f'"{text}"' if quoted else text
-        src = f"def f[T, D, R = 4](a, t: f32[T], d: f32[D], n: int):\n    h: {local} = a\n    return h\n"
+        src = f"def f[T, D, R: Literal[4]](a, t: f32[T], d: f32[D], n: int):\n    h: {local} = a\n    return h\n"
     if drop == "f32":
         src = src.replace("t: f32[T], d: f32[D]", "t: i32[T], d: i32[D]")
     return Case(src, ann, gv, wv, drop)

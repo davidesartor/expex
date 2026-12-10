@@ -1054,7 +1054,7 @@ EX401 first: bad annotation for `x`: 'T': sizes are type parameters, not strings
 ```
 
 **Fix.** Sizes are type parameters: `def first[T](x: f32[T])`. Compute with them directly
-(`f32[T + 1]`); a fixed size is `Literal[3]`, `3`, or a named one `def f[R = 3]`.
+(`f32[T + 1]`); a fixed size is `Literal[3]`, `3`, or a named one `def f[R: Literal[3]]`.
 
 <a id="ex402"></a>
 
@@ -1117,29 +1117,28 @@ literals.
 
 ### EX404 · A fixed size is declared wrongly
 
-A type parameter with a default or a bound is a fixed size: `R = 6`,
-`R = Literal[6]` or `R: Literal[6]` fix `R` at 6. Any other default or bound
-(`R = "x"`, `R = 6.0`, `R: int`, `R = Literal[6, 7]`, a bound and a default that
+A type parameter with a `Literal` bound or default is a fixed size:
+`R: Literal[6]` or `R = Literal[6]` fix `R` at 6. Any other default or bound
+(`R = 6`, `R = "x"`, `R: int`, `R = Literal[6, 7]`, a bound and a default that
 disagree) is an error when the function or struct is defined. So is a slice in
 an annotation, `f32[R:6]`.
 
 ```python
 try:
     @expex.fn
-    def board[R = 6.0](x: f32[R, 7]) -> f32[R]:
+    def board[R = 6](x: f32[R, 7]) -> f32[R]:
         return x[:, 0]
 except TypeError as e:
     print(e.code, e)
 ```
 
 ```
-EX404 board: the type parameter R has the default 6.0, but a default fixes a size, so it must be an int (a literal, not negative): write R = 6, or R = Literal[6] for type checkers. A size taken from the arguments has no default.
+EX404 board: the type parameter R has the default 6, but the only default a size takes is Literal[<int>], which fixes it: write R: Literal[6], or R = Literal[6]. A size taken from the arguments has no default.
   see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex404
 ```
 
-**Fix.** Fix the size with an int, `def board[R = 6]`, or with `R = Literal[6]` or
-`R: Literal[6]`, which type checkers accept. Drop the default and the bound for a
-size taken from the arguments.
+**Fix.** Fix the size with `def board[R: Literal[6]]`, or with `R = Literal[6]`.
+Drop the default and the bound for a size taken from the arguments.
 
 <a id="ex405"></a>
 
@@ -1185,7 +1184,7 @@ size: a type parameter is the `TypeVar` itself, and a size with no Python name
 
 ```python
 @expex.fn(rewrite_control_flow=False)
-def board[R = 6](x: f32[R, 7]) -> f32[R]:
+def board[R](x: f32[R, 7]) -> f32[R]:
     return jnp.zeros(R)
 
 try:

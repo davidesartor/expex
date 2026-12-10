@@ -59,7 +59,7 @@ def module(cls: Any = None, /, *, compute_dtype: Any = None) -> Any:
 
 def _decorate(compute: Any, is_module: bool, localns: dict[str, Any]) -> Callable[[Any], Any]:
     def build(cls: Any) -> Any:
-        sym.fixed_params(cls)  # class Board[Rows = 6]: a default or bound that is not a size raises here
+        sym.fixed_params(cls)  # class Board[Rows: Literal[6]]: a default or bound that is not a size raises here
         own = vars(cls).get("__init__")  # dataclass() keeps a hand-written __init__
         custom_init = own is not None and not getattr(own, "__expex_generated__", False)
         own_repr = vars(cls).get("__repr__")
@@ -512,7 +512,7 @@ def _sizes_and_fields(cls: Any) -> tuple[set[str], set[str], Spec]:
     spec = parse_owner(cls)
     named: set[str] = set()
     spec.names(named)  # sizes in the annotations, Dim classes included
-    fixed = sym.fixed_params(cls)  # class Board[Rows = 6]: Rows is not given, like a Dim class
+    fixed = sym.fixed_params(cls)  # class Board[Rows: Literal[6]]: Rows is not given, like a Dim class
     sizes = {p.__name__ for p in getattr(cls, "__type_params__", ()) if p.__name__ not in fixed}
     sizes |= {n for n in named if not n.startswith("*") and "." not in n}
     fields = _all_fields(spec) | {f.name for f in dataclasses.fields(cls)}

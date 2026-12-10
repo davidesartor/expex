@@ -48,7 +48,7 @@ class Summary:
     sizes: dict[str, int]
     order: list[str]
     notes: list[str] = field(default_factory=list)
-    fixed: dict[str, int] = field(default_factory=dict)  # named fixed sizes: Rows in class Board[Rows = 6]
+    fixed: dict[str, int] = field(default_factory=dict)  # named fixed sizes: Rows in class Board[Rows: Literal[6]]
     batch: tuple[int, ...] = ()  # leading axes of a batch of models; the rows are one element
 
     def _cells(self, r: Row) -> list[str]:

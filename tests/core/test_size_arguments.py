@@ -1,5 +1,7 @@
 """An int argument annotated with a size sets it: ``heads: H`` with ``x: f32[T, H * K]``."""
 
+from typing import Literal
+
 import jax
 import jax.numpy as jnp
 import pytest
@@ -56,7 +58,7 @@ def test_the_argument_is_checked_like_any_size():
         after(jnp.ones((3, 5)), heads=4)
 
     @fn
-    def fixed[T, H = 4](x: f32[T, H], heads: H) -> f32[T]:
+    def fixed[T, H: Literal[4]](x: f32[T, H], heads: H) -> f32[T]:
         return x.sum(1)
 
     assert fixed(jnp.ones((3, 4)), 4).shape == (3,)

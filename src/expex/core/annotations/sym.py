@@ -28,7 +28,7 @@ class Sym:
         self.prec = prec
         #: A plain size name (a type parameter), as opposed to a parameter or an expression.
         self.is_dim = is_dim
-        #: The value of an expression of fixed sizes only (``R + 1`` with ``def f[R = 6]``): 7.
+        #: The value of an expression of fixed sizes only (``R + 1`` with ``def f[R: Literal[6]]``): 7.
         self.size = size
 
     def _op(self, op: str, other: Any, swap: bool = False) -> Sym:
@@ -282,11 +282,11 @@ def unknown_names(text: str, glb: dict[str, Any], scope: dict[str, Any], params:
 
 # --------------------------------------------------------------------------
 # --------------------------------------------------------------------------
-# Fixed sizes: def f[R = 6], class Board[Rows = 6, Cols = 7]
+# Fixed sizes: def f[R: Literal[6]], class Board[Rows = Literal[6], Cols = Literal[7]]
 # --------------------------------------------------------------------------
 #
-# A type parameter with a default (PEP 696), or with a ``Literal`` bound, is a
-# size fixed at that value: ``R = 6``, ``R = Literal[6]`` or ``R: Literal[6]``.
+# A type parameter with a ``Literal`` bound, or a ``Literal`` default (PEP 696), is a
+# size fixed at that value: ``R: Literal[6]`` or ``R = Literal[6]``.
 # R then reads as a ``Dim`` class with ``size=6``, so everything that works for
 # ``class R(Dim, size=6)`` works for it: plain ``R`` in the annotations, R in
 # the body as a size or an axis, the prover treating it as the constant 6.
@@ -296,7 +296,7 @@ _FIXED: "weakref.WeakKeyDictionary[Any, type | None]" = weakref.WeakKeyDictionar
 
 @functools.cache
 def fixed(name: str, size: int) -> type:
-    """The ``Dim`` class of the type parameter ``name`` fixed at ``size`` (``def f[name = size]``)."""
+    """The ``Dim`` class of the type parameter ``name`` fixed at ``size`` (``def f[name: Literal[size]]``)."""
     from .types import Dim
 
     def body(ns: dict[str, Any]) -> None:
@@ -347,21 +347,21 @@ def fixed_param(tp: Any, owner: str = "") -> type | None:
         except Exception as e:
             raise coded("EX404", TypeError(
                 f"{where}the default of the type parameter {name} cannot be evaluated "
-                f"({type(e).__name__}: {e}). Fix it with an int: {name} = 6."
+                f"({type(e).__name__}: {e}). Fix the size with a bound: {name}: Literal[6]."
             )) from None
-        size = default if type(default) is int and default >= 0 else _literal(default)
+        size = _literal(default)
         if size is None:
             raise coded("EX404", TypeError(
-                f"{where}the type parameter {name} has the default {_shown(default)}, but a default "
-                f"fixes a size, so it must be an int (a literal, not negative): write {name} = 6, "
-                f"or {name} = Literal[6] for type checkers. A size taken from the arguments has no default."
+                f"{where}the type parameter {name} has the default {_shown(default)}, but the only default "
+                f"a size takes is Literal[<int>], which fixes it: write {name}: Literal[6], or "
+                f"{name} = Literal[6]. A size taken from the arguments has no default."
             ))
         how = "default"
     if tp.__constraints__:
         shown = ", ".join(_shown(c) for c in tp.__constraints__)
         raise coded("EX404", TypeError(
             f"{where}the type parameter {name} is constrained to ({shown}), but a size takes no "
-            f"constraints. Write {name} for a size taken from the arguments, or {name} = 6 to fix it."
+            f"constraints. Write {name} for a size taken from the arguments, or {name}: Literal[6] to fix it."
         ))
     bound = tp.__bound__
     if bound is not None:
@@ -370,7 +370,7 @@ def fixed_param(tp: Any, owner: str = "") -> type | None:
             raise coded("EX404", TypeError(
                 f"{where}the type parameter {name} has the bound {_shown(bound)}, but the only bound "
                 f"a size takes is Literal[<int>], which fixes it: {name}: Literal[6]. Write {name} "
-                f"for a size taken from the arguments, or {name} = 6 to fix it."
+                f"for a size taken from the arguments."
             ))
         if size is not None and size != fixed_at:
             raise coded("EX404", TypeError(
@@ -398,11 +398,11 @@ def fixed_params(obj: Any) -> dict[str, type]:
 
 
 def param_head(tp: Any) -> str:
-    """A type parameter as written in a signature: ``B``, ``*B``, ``R = 6``."""
+    """A type parameter as written in a signature: ``B``, ``*B``, ``R: Literal[6]``."""
     if isinstance(tp, typing.TypeVarTuple):
         return "*" + tp.__name__
     try:
         dim = fixed_param(tp)
     except TypeError:
         dim = None
-    return f"{tp.__name__} = {getattr(dim, 'size')}" if dim is not None else tp.__name__
+    return f"{tp.__name__}: Literal[{getattr(dim, 'size')}]" if dim is not None else tp.__name__

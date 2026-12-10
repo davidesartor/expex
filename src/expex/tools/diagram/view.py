@@ -227,7 +227,7 @@ def outline(m: dict[str, Any]) -> str:
             head += f"   ESTIMATED from FLOPs, not measured ({t['why']}): {_amount(t['total'], 'flop')} per call"
     elif err:
         head += "   ShapeError: traced up to the failing call"
-    if m.get("fixed"):  # def f[R = 6]: R is shown as 6 in the types, so say which sizes are fixed
+    if m.get("fixed"):  # def f[R: Literal[6]]: R is shown as 6 in the types, so say which sizes are fixed
         types = [e[2] for e in _view(m, _opened(m))[1]]
         head += "   sizes " + " · ".join(
             [n for n in _names(types) if n not in m["fixed"]] + [f"{k} (= {v})" for k, v in m["fixed"].items()]

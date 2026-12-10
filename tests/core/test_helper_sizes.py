@@ -1,5 +1,7 @@
 """Functions defined inside an ``@fn`` body see its sizes, as a value and as an axis."""
 
+from typing import Literal
+
 import jax
 import jax.numpy as jnp
 import pytest
@@ -85,7 +87,7 @@ def test_its_own_variables_hide_the_enclosing_ones():
 
 def test_fixed_sizes_too():
     @fn
-    def f[R = 6, C = 7](x: f32[R, C]) -> f32[R]:
+    def f[R: Literal[6], C: Literal[7]](x: f32[R, C]) -> f32[R]:
         def row_total(r):
             return r.sum(C) + jnp.zeros(()) * R
 
@@ -137,7 +139,7 @@ def test_a_module_level_helper_gets_a_hint():
 
 def test_a_body_left_unconverted_says_why():
     @fn(rewrite_control_flow=False)
-    def f[R = 6](x: f32[R]) -> f32[R]:
+    def f[R: Literal[6]](x: f32[R]) -> f32[R]:
         return x + jnp.zeros(R)
 
     with pytest.raises(TypeError) as e:

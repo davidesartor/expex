@@ -140,7 +140,7 @@ def _draw(target: Any, depth: int, sizes: dict[str, Any]) -> Diagram:
     if lists and not given:  # for the figure's line of sizes: L = len(blocks)
         model["lists"] = {"L": ", ".join(dict.fromkeys(field(p) for p in lists))}
     model["given"] = {k: int(v) for k, v in sizes.items() if k not in f.params and isinstance(v, int)}
-    model["fixed"] = fn_fixed_sizes(f)  # def f[R = 6]: R is drawn as 6
+    model["fixed"] = fn_fixed_sizes(f)  # def f[R: Literal[6]]: R is drawn as 6
     model["assumed"] = [re.sub(r"(\S+) >= (\S+) \+ 1$", r"\1 > \2", c) for c in s.assumed]  # `if M > N`: the branch drawn
     return Diagram(model)
 

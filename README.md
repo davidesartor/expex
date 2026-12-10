@@ -133,7 +133,7 @@ Stack.__call__   (sizes: D, L)
 
 | You write | You get | Guide |
 |---|---|---|
-| `f32[T + 1]`, `f32[heads, D // heads]`, `def f[R = 6]`, `x.sum(T)` | derived and fixed sizes, axes by name; helpers defined inside a call see its sizes | [Functions](docs/functions.md#sizes-and-axes-by-name) |
+| `f32[T + 1]`, `f32[heads, D // heads]`, `def f[R: Literal[6]]`, `x.sum(T)` | derived and fixed sizes, axes by name; helpers defined inside a call see its sizes | [Functions](docs/functions.md#sizes-and-axes-by-name) |
 | plain `if`, `while`, `for` | on traced values, become `lax.cond`, `lax.while_loop`, `lax.scan` | [Functions](docs/functions.md#plain-python-on-traced-values) |
 | `print(expex.tools.explain(f))` | what expex did with a function: its sizes, options, how each statement was staged, the proof | [Debugging](docs/debugging.md) |
 | `expex.tools.prove(f)`, `python -m expex pkg/ --watch`, `pytest --expex pkg` | shapes proved for every size, also on save and in CI | [Functions](docs/functions.md#proofs-without-data), [CLI](docs/tools.md) |

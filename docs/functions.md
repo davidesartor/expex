@@ -165,17 +165,13 @@ ShapeError: drop(): argument `board` does not match its annotation.
 ```
 
 The prover treats `Rows` as the constant 6, and `expex.tools.cost` and the diagrams
-list it as `Rows (= 6)`. A default fixes a size too (`def drop[B, Rows = 6]`).
-A class's fixed sizes (`class Board[Rows = 6, Cols = 7]`)
-are fixed in its fields and its methods; building one from a key takes only its
-other sizes. Python wants parameters with defaults last; a bound can go anywhere.
-
-Type checkers want a default to be a type, so they flag the `def` line of
-`Rows = 6` (only that line; calls are still checked). Two spellings pass
-pyright and mypy as they are, for code type-checked in CI: `Rows = Literal[6]`,
-and the bound `Rows: Literal[6]`. Any other default or bound is an error when
-the function is defined ([EX404](errors.md#ex404)). A `Dim` class,
-`class Rows(Dim, size=6)`, fixes a size shared by many functions.
+list it as `Rows (= 6)`. A default fixes a size too, `Rows = Literal[6]`, and
+then a class's subscript may leave it out: with `class Board[B, Rows = Literal[6]]`,
+`Board[N]` is a board of N by 6. A class's fixed sizes are fixed in its fields
+and its methods; building one from a key takes only its other sizes. Python
+wants parameters with defaults last; a bound can go anywhere. Any other default
+or bound is an error when the function is defined ([EX404](errors.md#ex404)).
+A `Dim` class, `class Rows(Dim, size=6)`, fixes a size shared by many functions.
 
 Functions defined in the body see the sizes of the call they are made in, as
 values and as axes, like `one` above. So do lambdas and comprehensions,
@@ -513,7 +509,7 @@ class Params[D](NamedTuple):         # dataclasses work too
     b: f32[D]
 
 @expex.fn
-def example[*Batch, H, W, Rows = 6, Cols = 7](   # Rows, Cols: sizes fixed at 6 and 7
+def example[*Batch, H, W, Rows: Literal[6], Cols: Literal[7]](   # Rows, Cols: sizes fixed at 6 and 7
     img: f32[*Batch, H, W, RGB],     # *Batch: any number of axes
     idx: Int[*Batch],                # any integer dtype
     p: Params[W],                    # fields are checked, D is bound to W
@@ -529,7 +525,7 @@ def example[*Batch, H, W, Rows = 6, Cols = 7](   # Rows, Cols: sizes fixed at 6 
 | Kind | Annotations |
 |---|---|
 | Arrays | `f16 f32 f64 i8 … i64 u8 … u64 c64 c128`, any of a kind: `Float Int Bool`, and from `expex.types`: `UInt Complex Inexact Num Arr` (any dtype) |
-| Sizes | type parameters (`def f[B, T]`), `Literal[3]`, `class RGB(Dim, size=3)`, a type parameter fixed at a size (`def f[R = 3]`, `R = Literal[3]` or `R: Literal[3]`, then plain `R`), `*Rest` (any number of axes, the same everywhere), `...` (any number, unchecked), `Any` (one, unchecked) |
+| Sizes | type parameters (`def f[B, T]`), `Literal[3]`, `class RGB(Dim, size=3)`, a type parameter fixed at a size (`def f[R: Literal[3]]` or `R = Literal[3]`, then plain `R`), `*Rest` (any number of axes, the same everywhere), `...` (any number, unchecked), `Any` (one, unchecked) |
 | Derived sizes | `f32[T + 1]`, `f32[heads, D // heads]`, `f32[self.heads]`; constraints: a leading `assert T >= 2` |
 | Containers | `tuple[...]`, `list[X]`, `dict[str, X]`, `X \| None`, NamedTuples and dataclasses, generic ones too |
 | Stacked | `Batch[Transition, T, N]`: a `Transition` whose arrays all have leading axes `T, N` |

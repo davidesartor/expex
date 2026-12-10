@@ -1,4 +1,4 @@
-"""Fixed sizes declared with the type parameters: ``def f[R = 6]`` reads "R, which is 6"."""
+"""Fixed sizes declared with the type parameters: ``def f[R: Literal[6]]``, or ``R = Literal[6]``."""
 
 from dataclasses import dataclass
 from typing import Literal, NamedTuple
@@ -14,45 +14,40 @@ R = 3  # a global of the same name: the type parameter's R is its own
 
 
 @fn
-def rows_sum[R = 6](x: f32[R, 7]) -> f32[R]:
+def rows_sum[R: Literal[6]](x: f32[R, 7]) -> f32[R]:
     return x.sum(1)
 
 
 @fn
-def board[B, Rows = 6, Cols = 7](x: f32[B, Rows, Cols]) -> f32[B, Cols]:
+def board[B, Rows: Literal[6], Cols: Literal[7]](x: f32[B, Rows, Cols]) -> f32[B, Cols]:
     empty = jnp.zeros((Rows, Cols))  # sizes
     return (x + empty).sum(Rows)  # an axis
 
 
 def test_a_fixed_size_is_matched_and_reused():
     assert rows_sum(jnp.ones((6, 7))).shape == (6,)
-    assert rows_sum.signature == "rows_sum[R = 6](x: f32[R, 7]) -> f32[R]"
+    assert rows_sum.signature == "rows_sum[R: Literal[6]](x: f32[R, 7]) -> f32[R]"
     with pytest.raises(ShapeError) as e:
         rows_sum(jnp.ones((5, 7)))
     assert "axis 0 should be R, which is fixed at 6, but is 5." in str(e.value)
     assert "declared  x: f32[R, 7]" in str(e.value)
 
 
-def test_the_three_spellings():
+def test_a_bound_or_a_default():
     @fn
-    def a[B, R = 6](x: f32[B, R]) -> f32[B]:
+    def a[R: Literal[6], B](x: f32[B, R]) -> f32[B]:  # a bound: any position
         return x.sum(R)
 
     @fn
     def b[B, R = Literal[6]](x: f32[B, R]) -> f32[B]:
         return x.sum(R)
 
-    @fn
-    def c[R: Literal[6], B](x: f32[B, R]) -> f32[B]:  # a bound: any position
-        return x.sum(R)
-
-    for f in (a, b, c):
+    for f in (a, b):
         assert f(jnp.ones((2, 6))).tolist() == [6.0, 6.0]
         with pytest.raises(ShapeError, match="axis 1 should be R, which is fixed at 6, but is 5"):
             f(jnp.ones((2, 5)))
         assert expex.tools.prove(f).ok
-    assert "R = 6" in a.signature and "R = 6" in b.signature and "R = 6" in c.signature
-    assert a.__type_params__[1].__default__ == 6 and a.__type_params__[1].has_default()
+    assert "R: Literal[6]" in a.signature and "R: Literal[6]" in b.signature
 
 
 def test_the_body_uses_it_as_a_size_and_as_an_axis():
@@ -66,7 +61,7 @@ def test_the_body_uses_it_as_a_size_and_as_an_axis():
 
 def test_nested_functions_and_local_annotations_see_it():
     @fn
-    def f[R = 6, C = 7](x: f32[R, C]) -> f32[R]:
+    def f[R: Literal[6], C: Literal[7]](x: f32[R, C]) -> f32[R]:
         h: f32[R, C] = x * 2
 
         def row_total(r):
@@ -80,14 +75,14 @@ def test_nested_functions_and_local_annotations_see_it():
 
 def test_arithmetic_on_a_fixed_size():
     @fn
-    def pad[R = 6](x: f32[R]) -> f32[R + 1]:
+    def pad[R: Literal[6]](x: f32[R]) -> f32[R + 1]:
         return jnp.pad(x, (0, 1))
 
     @fn
-    def mix[T, R = 6](x: f32[T, R]) -> f32[T + R]:
+    def mix[T, R: Literal[6]](x: f32[T, R]) -> f32[T + R]:
         return jnp.concatenate([x[:, 0], jnp.zeros(R)])
 
-    assert pad.signature == "pad[R = 6](x: f32[R]) -> f32[R + 1]"
+    assert pad.signature == "pad[R: Literal[6]](x: f32[R]) -> f32[R + 1]"
     assert pad(jnp.ones(6)).shape == (7,) and mix(jnp.ones((3, 6))).shape == (9,)
     assert expex.tools.prove(pad).ok and expex.tools.prove(mix).ok
 
@@ -97,7 +92,7 @@ def test_the_prover_treats_it_as_a_constant():
     assert expex.tools.prove(rows_sum).ok
 
     @fn
-    def wrong[R = 6](x: f32[R, 7]) -> f32[R]:
+    def wrong[R: Literal[6]](x: f32[R, 7]) -> f32[R]:
         return x[1:].sum(1)
 
     report = expex.tools.prove(wrong)
@@ -116,7 +111,8 @@ def test_a_global_of_the_same_name_is_not_used():
 @pytest.mark.parametrize(
     "source, message",
     [
-        ('def f[R = "x"](x: f32[R]): return x', "the type parameter R has the default 'x', but a default fixes a size"),
+        ('def f[R = "x"](x: f32[R]): return x', "the type parameter R has the default 'x', but the only default a size takes is Literal[<int>]"),
+        ("def f[R = 6](x: f32[R]): return x", "the type parameter R has the default 6, but the only default a size takes is Literal[<int>], which fixes it: write R: Literal[6], or R = Literal[6]"),
         ("def f[R = 6.0](x: f32[R]): return x", "the type parameter R has the default 6.0"),
         ("def f[R = -1](x: f32[R]): return x", "the type parameter R has the default -1"),
         ("def f[R = True](x: f32[R]): return x", "the type parameter R has the default True"),
@@ -126,7 +122,7 @@ def test_a_global_of_the_same_name_is_not_used():
         ("def f[R: int](x: f32[R]): return x", "the type parameter R has the bound int, but the only bound a size takes is Literal[<int>]"),
         ("def f[R: Literal[6.0]](x: f32[R]): return x", "the bound Literal[6.0]"),
         ("def f[R: (int, str)](x: f32[R]): return x", "R is constrained to (int, str), but a size takes no constraints"),
-        ("def f[R: Literal[6] = 7](x: f32[R]): return x", "R is fixed twice, with different values: at 6 by its bound, and at 7 by its default"),
+        ("def f[R: Literal[6] = Literal[7]](x: f32[R]): return x", "R is fixed twice, with different values: at 6 by its bound, and at 7 by its default"),
         ("def f[*B = 6](x: f32[*B]): return x", "the variadic type parameter *B has a default"),
         ("def f[R = undefined_name](x: f32[R]): return x", "the default of the type parameter R cannot be evaluated"),
     ],
@@ -142,7 +138,7 @@ def test_other_defaults_and_bounds_are_errors(source, message):
 
 def test_the_same_value_as_bound_and_default_is_fine():
     @fn
-    def f[R: Literal[6] = 6](x: f32[R]) -> f32[R]:
+    def f[R: Literal[6] = Literal[6]](x: f32[R]) -> f32[R]:
         return x
 
     assert f(jnp.ones(6)).shape == (6,)
@@ -156,14 +152,14 @@ def test_a_slice_in_an_annotation_is_refused():
             return x.sum(1)
 
     assert e.value.code == "EX404"  # type: ignore[attr-defined]
-    assert "is not a valid dimension" in str(e.value) and "def f[R = 6](...)" in str(e.value)
+    assert "is not a valid dimension" in str(e.value) and "def f[R: Literal[6]](...)" in str(e.value)
 
 
 def test_dim_classes_keep_working_alongside():
     class RGB(Dim, size=3): ...
 
     @fn
-    def f[H, W = 4](img: f32[H, W, RGB]) -> f32[H, W]:
+    def f[H, W: Literal[4]](img: f32[H, W, RGB]) -> f32[H, W]:
         return img.mean(RGB) + jnp.zeros(W)
 
     assert f(jnp.ones((2, 4, 3))).shape == (2, 4)
@@ -176,7 +172,7 @@ def test_dim_classes_keep_working_alongside():
 
 
 @dataclass(frozen=True)
-class Board[Rows = 6, Cols = 7]:
+class Board[Rows: Literal[6], Cols: Literal[7]]:
     cells: i32[Rows, Cols]
 
     @fn
@@ -188,7 +184,7 @@ class Board[Rows = 6, Cols = 7]:
         return jnp.zeros((Rows, Cols), jnp.int32)
 
 
-class Pair[N = 3](NamedTuple):
+class Pair[N: Literal[3]](NamedTuple):
     w: f32[N, 4]
 
 
@@ -213,7 +209,7 @@ def test_a_class_s_fixed_sizes():
 
 def test_expex_struct():
     @expex.module
-    class Grid[GR = 2, GC = 3]:
+    class Grid[GR: Literal[2], GC: Literal[3]]:
         cells: f32[GR, GC]
 
         def __call__(self, x: f32[GC]) -> f32[GR]:
@@ -227,7 +223,7 @@ def test_expex_struct():
 
 def test_a_struct_built_from_a_key_with_fixed_and_free_sizes():
     @expex.module
-    class Layer[N, R = 6]:
+    class Layer[N, R = Literal[6]]:
         w: f32[N, R] = jax.nn.initializers.normal(0.1)
         b: f32[R] = jax.nn.initializers.zeros
 
@@ -238,7 +234,7 @@ def test_a_struct_built_from_a_key_with_fixed_and_free_sizes():
         Layer(jax.random.key(0), N=3, R=5)  # fixed: not a size to give
 
     @fn
-    def first[M](layer: Layer[M]) -> f32[M]:  # Layer[M]: Python fills in R = 6
+    def first[M](layer: Layer[M]) -> f32[M]:  # Layer[M]: Python fills in the default, R
         return layer.w[:, 0]
 
     assert first.signature == "first[M](layer: Layer[M]) -> f32[M]"
@@ -268,7 +264,7 @@ def test_a_struct_with_a_bad_default():
 
 def test_tools_list_it_as_fixed():
     @fn
-    def g[B, R = 6, C = 7, H = 5](x: f32[B, R, C], w: f32[C, H]) -> f32[B, R, H]:
+    def g[B, R: Literal[6], C: Literal[7], H: Literal[5]](x: f32[B, R, C], w: f32[C, H]) -> f32[B, R, H]:
         return x @ w
 
     assert "(sizes: B, R (= 6), C (= 7), H (= 5))" in str(expex.tools.cost(g))
@@ -279,7 +275,7 @@ def test_tools_list_it_as_fixed():
 
 def test_inspect_lists_it_as_fixed():
     @expex.struct
-    class Grid[GR = 2, GC = 3]:
+    class Grid[GR: Literal[2], GC: Literal[3]]:
         cells: f32[GR, GC]
 
     page = expex.tools.inspect(Grid(cells=jnp.ones((2, 3))))
