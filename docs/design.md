@@ -696,7 +696,7 @@ was skipped by the prover instead of proved for any such function. A traced
 `if` traced each branch more than once. Another silent failure:
 `f32[T ** 2]` and `f32[T / 2]` evaluated to nothing usable, so the annotation
 was dropped and a wrong shape passed. They are now an error when the function is defined
-([EX403](errors.md#ex403)).
+([EX403](errors.md#ex403)), and so is `f32[T and D]`, which Python reads as `f32[D]`.
 
 ## 5. Limits and trade-offs
 

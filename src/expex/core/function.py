@@ -376,6 +376,7 @@ class Fn(Generic[P, R]):
         defined = getattr(self._impl, "__expex_defs__", {})
         self._localns.update({n: typing.TypeVar(n) for n in defined})  # type: ignore[misc]  # pyright: ignore[reportGeneralTypeIssues]
         sym.fixed_params(raw)  # def f[R: Literal[6]]: a default or bound that is not a size raises here
+        sym.refuse_decided(raw)  # f32[T and D]: Python would pick one before the annotation is read
         anns = _annotations(raw, self._localns)
         # Annotations that could not be evaluated yet (a forward reference to the
         # class being defined, say) are retried at the first call.

@@ -1093,6 +1093,11 @@ A size computed in the body's leading assignments (`H = D // heads`) or a
 constraint uses something sizes do not support: `/` (sizes are integers), a
 float, a call.
 
+So does an array annotation in which Python decides the size: `and`, `or`,
+`not`, a comparison or a conditional (`f32[T if causal else S]`). Python
+evaluates those before expex reads the annotation, so `f32[T and D]` would be
+checked as `f32[D]`.
+
 ```python
 try:
     @expex.fn
@@ -1110,7 +1115,8 @@ EX403 use `//` instead of `/` in 'D / heads'
 
 **Fix.** Sizes are integers: use `//` for division (`K = D // heads`, with
 `assert D % heads == 0` to say it is exact), `%` for remainders, and integer
-literals.
+literals. A size that depends on a setting gets its own name, tied to the others
+by a leading `assert`.
 
 <a id="ex404"></a>
 

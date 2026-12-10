@@ -16,7 +16,8 @@ JAX 0.12.
   plain JAX gives.
 - Sizes are type parameters (`def f[B, T, D]`). Derived sizes (`f32[T + 1]`,
   `f32[heads, D // heads]`), fixed sizes (`def f[Rows: Literal[6]]`, `Rows = Literal[6]`),
-  `*Rest`, `Literal`, `Dim` classes; `/` and `**` on sizes are refused.
+  `*Rest`, `Literal`, `Dim` classes; `/` and `**` on sizes are refused, and so is a size
+  Python would decide before the annotation is read (`f32[T and D]`, `f32[T if c else S]`).
 - An int argument annotated with a size is that size (`heads: H`, `grid: tuple[H, W]`),
   and a product (`f32[T, H * K]`) is solved for the factor still unknown.
 - Methods read sizes from annotated fields of `self` (`f32[self.heads]`).

@@ -5,6 +5,7 @@ import functools
 import inspect
 import operator
 import re
+import textwrap
 import types
 import typing
 import weakref
@@ -96,6 +97,9 @@ class Sym:
 
     def __rpow__(self, o: Any) -> Any:
         return self._refuse("**", o, True, "powers of sizes are not supported; give the result its own size name.")
+
+    def __bool__(self) -> bool:
+        return self._refuse("and`, `or`, `not` or `if", None, False, "Python decides it before expex reads the annotation. Write sizes with `+ - * // %`.")
 
     def __call__(self, *a: Any) -> Any:  # lets typing accept it where it wants a type
         raise coded("EX410", TypeError("a size is not callable"))
@@ -207,6 +211,50 @@ ANNOTATION_NAMES = frozenset(
     "BFloat16 PRNGKeyArray".split()
 )
 DTYPE_LIKE = re.compile(r"(bf|[fiuc])(8|16|32|64|128)")
+_ARRAY_HEADS = ANNOTATION_NAMES - {"Static", "Array", "PRNGKeyArray"}
+_DECISIONS = (ast.BoolOp, ast.IfExp, ast.Compare, ast.NamedExpr, ast.Lambda)
+
+
+def refuse_decided(obj: Any) -> None:
+    """EX403 if an array annotation of the function or class ``obj`` has Python decide a size: ``f32[T and D]``.
+
+    Python evaluates ``and``, ``or``, ``not``, comparisons and conditionals before expex reads the
+    annotation, so only the source shows them; without it, :class:`Sym` still refuses one written in quotes.
+    """
+    from .expr import ExprError
+
+    try:
+        node = ast.parse(textwrap.dedent(inspect.getsource(obj))).body[0]
+    except (OSError, TypeError, SyntaxError, IndexError):
+        return
+    if isinstance(node, ast.ClassDef):  # its fields: each method is read as a function
+        annotations = [s.annotation for s in node.body if isinstance(s, ast.AnnAssign)]
+    elif isinstance(node, ast.FunctionDef):
+        inside = list(ast.walk(node))
+        annotations = [n.annotation for n in inside if isinstance(n, (ast.arg, ast.AnnAssign)) and n.annotation]
+        annotations += [n.returns for n in inside if isinstance(n, ast.FunctionDef) and n.returns]
+    else:
+        return
+    for annotation in annotations:
+        if isinstance(annotation, ast.Constant) and isinstance(annotation.value, str):  # quoted
+            try:
+                annotation = ast.parse(annotation.value, mode="eval").body
+            except SyntaxError:
+                continue
+        for array in ast.walk(annotation):
+            if not isinstance(array, ast.Subscript):
+                continue
+            head = array.value
+            name = head.id if isinstance(head, ast.Name) else head.attr if isinstance(head, ast.Attribute) else ""
+            if name not in _ARRAY_HEADS and not DTYPE_LIKE.fullmatch(name):
+                continue
+            for size in ast.walk(array.slice):
+                if isinstance(size, _DECISIONS) or (isinstance(size, ast.UnaryOp) and isinstance(size.op, ast.Not)):
+                    raise coded("EX403", ExprError(
+                        f"{getattr(obj, '__qualname__', obj)}: `{ast.unparse(size)}` in the annotation `{ast.unparse(array)}` "
+                        f"is not size arithmetic. Python decides it before expex reads the annotation, so only its "
+                        f"result would be checked. Write sizes with `+ - * // %`, or give the size its own name."
+                    ))
 
 
 def dropped(text: str, glb: dict[str, Any], scope: dict[str, Any], params: Any = ()) -> set[str]:

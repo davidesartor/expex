@@ -70,6 +70,7 @@ class Module(Struct, _root=True):
 def _decorate(compute: Any, is_module: bool, localns: dict[str, Any]) -> Callable[[Any], Any]:
     def build(cls: Any) -> Any:
         sym.fixed_params(cls)  # class Board[Rows: Literal[6]]: a default or bound that is not a size raises here
+        sym.refuse_decided(cls)  # w: f32[D and K]: Python would pick one before the annotation is read
         own = vars(cls).get("__init__")  # dataclass() keeps a hand-written __init__
         custom_init = own is not None and not getattr(own, "__expex_generated__", False)
         own_repr = vars(cls).get("__repr__")
