@@ -152,10 +152,18 @@ def _has_walrus(node: ast.AST) -> bool:
 
 
 def _locate(new: ast.stmt, old: ast.stmt) -> ast.stmt:
-    """Give generated code the location of the statement it replaces."""
-    for m in ast.walk(new):
-        if not hasattr(m, "lineno") and isinstance(m, (ast.stmt, ast.expr)):
-            ast.copy_location(m, old)
+    """Give generated code the location of the expression it is part of, else of the statement it replaces."""
+
+    def place(node: ast.AST, near: ast.stmt | ast.expr) -> None:
+        if isinstance(node, (ast.stmt, ast.expr)):
+            if not hasattr(node, "lineno"):
+                ast.copy_location(node, near)
+            else:  # a call rewritten in place (`a == b`) keeps its own line in a traceback, not the statement's last
+                near = node if isinstance(node, ast.expr) else old
+        for child in ast.iter_child_nodes(node):
+            place(child, near)
+
+    place(new, old)
     return new
 
 
