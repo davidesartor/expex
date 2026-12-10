@@ -50,6 +50,12 @@ Repository = "https://github.com/davidesartor/expex"
 Issues = "https://github.com/davidesartor/expex/issues"
 Changelog = "https://github.com/davidesartor/expex/blob/main/CHANGELOG.md"
 
+[project.scripts]
+expex = "expex.dev.cli:main"
+
+[project.entry-points.pytest11]
+expex = "expex.dev.pytest_plugin"
+
 # PyPI's page is README.md with its relative links and images pointed at GitHub.
 [tool.hatch.metadata.hooks.fancy-pypi-readme]
 content-type = "text/markdown"
