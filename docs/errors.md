@@ -640,7 +640,7 @@ print(report.code, report)
 
 ```
 EX210 example.running: spot-checked
-    holds at sizes T=2; T=3; T=1; T=11, but could not be proved for all sizes:
+    holds at sizes T=2; T=1; T=11, but could not be proved for all sizes:
         TypeError: the values collected by this loop number T, a size not known while proving: use jnp.asarray(ys) (or expex.stack(ys) for pytrees), which takes the stacked array as it is, rather than jnp.stack(ys).
           see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex210
 ```
@@ -1653,14 +1653,9 @@ print(report.code, report)
 
 ```
 EX702 example.boost: spot-checked
-    holds at sizes T=2; T=3; T=1; T=11, but could not be proved for all sizes:
-        InconclusiveDimensionOperation: Symbolic dimension comparison 'T + 1' == '7' is inconclusive.
-        This error arises for comparison operations with shapes that
-        are non-constant, and the result of the operation cannot be represented as
-        a boolean value for all values of the symbolic dimensions involved.
-
-        Please see https://docs.jax.dev/en/latest/501/shape-polymorphism.html#comparison-of-symbolic-dimensions-is-partially-supported
-        ...
+    holds at sizes T=2; T=1; T=11, but could not be proved for all sizes:
+        the comparison `T + 1 == 7` holds for some sizes and not for others, and no constraint JAX takes tells them apart
+        at example.py:3: `if x.shape[0] + 1 == 7:  # Python control flow on a size`
     see https://github.com/davidesartor/expex/blob/main/docs/errors.md#ex702
 ```
 

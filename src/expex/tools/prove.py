@@ -3,7 +3,9 @@
 import ast
 import importlib
 import itertools
+import linecache
 import math
+import os
 import pkgutil
 import random
 import re
@@ -45,6 +47,20 @@ class Report:
     notes: list[str] = field(default_factory=list)
     #: The code of what went wrong (``EX102``, ``EX702``), the section of ``docs/errors.md`` on it.
     code: str | None = None
+    #: Sizes that were numbers in the proof, with the values tried: ``{"H": (2,)}`` for ``heads: H = 2``.
+    specialised: dict[str, tuple[int, ...]] = field(default_factory=dict)
+    #: Why the function does not hold when every size is 0 ("" if it does, or its asserts exclude that).
+    empty: str = ""
+
+    @property
+    def verdict(self) -> str:
+        """The status and what it covers: ``proved for all sizes >= 1, with H=2 (3 cases)``."""
+        if self.status != PROVED:
+            return self.status
+        out = "proved for all sizes" + (" >= 1" if self.empty else "")
+        if self.specialised:
+            out += ", with " + ", ".join(f"{k}={' or '.join(map(str, v))}" for k, v in self.specialised.items())
+        return out + (f" ({self.cases} cases)" if self.cases > 1 else "")
 
     @property
     def ok(self) -> bool:
@@ -71,11 +87,7 @@ class Report:
             raise err
 
     def __str__(self) -> str:
-        head = f"{self.name}: {self.status}"
-        if self.status == PROVED:
-            n = self.cases
-            head += " for all sizes" + (f" ({n} cases)" if n > 1 else "")
-        out = [head]
+        out = [f"{self.name}: {self.verdict}"]
         if self.detail:
             out.append(_indent(self.detail))
         for note in self.notes:
@@ -139,10 +151,10 @@ def _concrete_sizes(
     names = sorted(n for n in f.input_names if not n.startswith("*"))
     rng = random.Random(attempt)
     for tries in range(400):
-        if attempt == 2:  # the smallest sizes: catches squeeze() and empty-axis bugs
+        if attempt in (1, 2):  # every size 2, then 1: equal sizes take the square paths, 1 catches squeeze()
             if tries:
                 return None
-            sizes = {n: 1 for n in names}
+            sizes = {n: 3 - attempt for n in names}
         elif tries == 0:
             off = 4 if attempt == 3 else attempt  # attempt 3: larger sizes (11, 13, ...)
             sizes = {n: PRIMES[(i + off) % len(PRIMES)] for i, n in enumerate(names)}
@@ -238,16 +250,21 @@ def _prove_fn(f: Fn[Any, Any], examples: dict[str, Any] | None) -> Report:
 
     worst = Report(f, PROVED, cases=len(cases))
     skipped = 0
+    tried: dict[str, set[int]] = {}
+    empty = ""
     for combo, rank in cases:
         fixed = dict(zip(fixed_names, combo))
         var_rank = dict(zip(var_names, rank))
-        found = trace.statics(f, fixed)
-        found.update(_pinned(f, found))
+        numbers = trace.statics(f, fixed)
+        found = {**numbers, **_pinned(f, numbers)}
         if not _admissible(f, found):  # e.g. min_deg=2, max_deg=1 against `assert min_deg <= max_deg`
             skipped += 1
             continue
+        for name, value in numbers.items():
+            tried.setdefault(name, set()).add(value)
         scope, dropped = trace.constraints(f, found)
         r = _prove_case(f, fixed, abstract, var_rank, scope, found)
+        empty = empty or r.empty
         label = _case_label(fixed, var_rank)
         if label and r.status != PROVED:
             r.detail = f"with {label}:\n{r.detail}"
@@ -259,6 +276,9 @@ def _prove_fn(f: Fn[Any, Any], examples: dict[str, Any] | None) -> Report:
     if skipped == len(cases):
         return Report(f, UNCHECKED, "no combination of the values tried satisfies the leading asserts.", code="EX703")
     worst.cases = len(cases) - skipped
+    if worst.status == PROVED:
+        worst.specialised = {name: tuple(sorted(values)) for name, values in sorted(tried.items())}
+        worst.empty = empty
     if dropped and worst.status == PROVED:
         worst.notes.append(
             "constraints not expressible symbolically were only checked at run time: "
@@ -378,14 +398,58 @@ def _prove_case(
             f, UNCHECKED, "could not find sizes satisfying the `where` constraints." + why, code="EX703"
         )
     if sym_err is None and not unproven:
-        return Report(f, PROVED)
-    at = "; ".join(map(_at, used))
-    reason = _summ(sym_err) if sym_err is not None else "\n".join(unproven)
+        return Report(f, PROVED, empty=_empty(f, fixed, abstract, var_rank, statics))
+    at = "; ".join(dict.fromkeys(map(_at, used)))
+    reason = (_undecided(f, sym_err) or _summ(sym_err)) if sym_err is not None else "\n".join(unproven)
     return Report(
         f, SPOT,
         f"holds at sizes {at}, but could not be proved for all sizes:\n" + _indent(reason),
         code=code_of(sym_err) or "EX702",  # the reason's own code, when it has one
     )  # fmt: skip
+
+
+def _empty(
+    f: Fn[Any, Any], fixed: dict[str, Any], abstract: list[str], var_rank: dict[str, int], statics: dict[str, int]
+) -> str:
+    """What the function raises with every size 0, which no symbolic proof covers (JAX's symbols are >= 1)."""
+    sizes = {n: 0 for n in f.input_names if not n.startswith("*") and n not in statics}
+    try:
+        if not sizes or not _hold(f, {**sizes, **statics}):
+            return ""
+        _, ctx, err = trace.attempt(f, fixed, abstract, lambda: trace.Sizes(None, dict(sizes), var_rank, statics))
+    except Exception:  # sizes the annotations or the asserts do not admit
+        return ""
+    if err is None:
+        return ""
+    assert ctx.sizes is not None
+    return f"at sizes {_at({k: statics.get(k, v) for k, v in ctx.sizes.items()})}: {_summ(err, 2)}"
+
+
+def _undecided(f: Fn[Any, Any], err: BaseException) -> str | None:
+    """The comparison of sizes JAX could not decide, and its line; None for any other error."""
+    m = trace.INCONCLUSIVE.search(str(err))
+    if m is None:
+        return None
+    a, op, b = m.groups()
+    where = _line_of(f, err)
+    return user_sizes(
+        f"the comparison `{a} {op} {b}` holds for some sizes and not for others, "
+        "and no constraint JAX takes tells them apart"
+    ) + (f"\nat {where}" if where else "")
+
+
+def _line_of(f: Fn[Any, Any], err: BaseException) -> str:
+    """``file.py:12: `if T + 1 == 7:```: the last line of the function's file that ``err`` passed through."""
+    path = getattr(getattr(f.raw, "__code__", None), "co_filename", None)
+    line, tb = None, err.__traceback__
+    while tb is not None:
+        if tb.tb_frame.f_code.co_filename == path:
+            line = tb.tb_lineno
+        tb = tb.tb_next
+    if path is None or line is None:
+        return ""
+    source = linecache.getline(path, line).strip()
+    return f"{os.path.basename(path)}:{line}" + (f": `{source}`" if source else "")
 
 
 def _symbolic(

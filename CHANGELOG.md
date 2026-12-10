@@ -139,7 +139,10 @@ JAX 0.12.
 - `expex.tools.prove` checks that the declared result shape follows from the declared
   inputs for every size, using JAX's shape polymorphism; also `pytest --expex pkg`.
   Undecidable size comparisons split a proof into regions; a `spot-checked` verdict is
-  evidence, not proof.
+  evidence, not proof, and names the comparison that could not be decided and its line.
+- A proof says what it covers: `proved for all sizes >= 1` when the function raises with
+  every size 0 (`report.empty`), and `, with heads=1 or 2` for sizes that were numbers in
+  the proof (`report.specialised`).
 - `expex.tools.explain(f)`: the signature with its sizes (and the sizes defined and
   constrained in the body), the options in effect, how each statement was staged, the
   passes on and those that fired, and the prover's result.

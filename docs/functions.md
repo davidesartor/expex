@@ -259,10 +259,22 @@ diff: failed
 `@expex.fn(examples={"name": [...]})`. Prove a whole package with `python -m expex pkg`
 or `pytest --expex pkg`.
 
+The first line of a report (`report.verdict`) says what the proof covers:
+
+- `proved for all sizes`: every size the leading asserts admit. The symbolic
+  sizes of a proof are 1 or more, so the function is also traced with every
+  size 0.
+- `proved for all sizes >= 1`: with every size 0 the function raises, and
+  `report.empty` says what (`x.max()` of an empty array). An `assert T >= 1` at
+  the top makes that part of the signature.
+- `proved for all sizes, with heads=1 or 2`: a size that is a number in the
+  proof (an int parameter, `heads: H = 2`, an int field of `self`) was tried at
+  those values only; `report.specialised` holds them.
+
 Python control flow on a size (`if T > 1:`, `if T == 6:`, `x.shape[0] in (4, 5)`)
 is proved one region of sizes at a time: `T >= 2`, then `1 >= T`. Where no
 constraint can describe a region (`T + 1 == 7`), the report is `spot-checked`
-([EX702](errors.md#ex702)), never `proved`.
+([EX702](errors.md#ex702)), never `proved`, and names the comparison and its line.
 
 ## Plain Python on traced values
 

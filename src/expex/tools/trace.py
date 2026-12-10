@@ -513,7 +513,7 @@ class Target:
         return jaxpr, ctx.arguments, list(dict.fromkeys(ctx.lists))
 
 
-_INCONCLUSIVE = re.compile(r"comparison '(.+?)' (>=|>|<=|<|==|!=) '(.+?)' is inconclusive")
+INCONCLUSIVE = re.compile(r"comparison '(.+?)' (>=|>|<=|<|==|!=) '(.+?)' is inconclusive")
 #: How many comparisons of sizes one trace may decide region by region.
 MAX_SPLITS = 16
 
@@ -522,7 +522,7 @@ def regions(scope: list[str], err: BaseException) -> list[list[str] | None] | No
     """``scope`` narrowed to each nonempty region deciding the comparison ``err`` found inconclusive.
 
     None if ``err`` is no such comparison; a None entry is a region JAX cannot take as a constraint."""
-    m = _INCONCLUSIVE.search(str(err))
+    m = INCONCLUSIVE.search(str(err))
     if m is None:
         return None
     a, op, b = m.groups()

@@ -507,15 +507,13 @@ def reports_html(reports: list[Any]) -> str:
         counts[r.status] = counts.get(r.status, 0) + 1
         word, cls = _MARK.get(r.status, (r.status, "skip"))
         body = "\n".join(x for x in [r.detail, *r.notes] if x).strip()
-        what = r.status + (f" for all sizes ({r.cases} cases)" if r.status == "proved" and r.cases > 1 else
-                           " for all sizes" if r.status == "proved" else "")  # fmt: skip
         name = f"<code>{html.escape(r.name)}</code>"
         if body:
             first = html.escape(body.splitlines()[0])
             cell = (f"<details{' open' if cls == 'bad' and len(reports) == 1 else ''}><summary>{name} <span class=\"mu\">{first}</span>"
                     f"</summary><pre>{html.escape(body)}</pre></details>")  # fmt: skip
         else:
-            cell = f'{name} <span class="mu">{html.escape(what)}</span>'
+            cell = f'{name} <span class="mu">{html.escape(r.verdict)}</span>'
         rows.append(f'<tr class="{cls}"><td><span class="b {cls}">{word}</span></td><td>{cell}</td></tr>')
     total = f"{len(reports)} function{'s' if len(reports) != 1 else ''}: " + ", ".join(f"{n} {s}" for s, n in counts.items())
     css = (pages.tokens("#ID", _ERR_LIGHT + ";--good:#1a7f37", _ERR_DARK + ";--good:#3fb950") + _REP_CSS).replace("#ID", "#" + uid)

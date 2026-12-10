@@ -199,6 +199,8 @@ def test_spot_check_when_symbolic_trace_is_inconclusive():
     r = prove(branchy)
     assert r.status == "spot-checked" and r.ok
     assert "could not be proved for all sizes" in r.detail
+    assert "the comparison `T + 1 == 7` holds for some sizes and not for others" in r.detail
+    assert "test_prove.py:" in r.detail and "`if x.shape[0] + 1 == 7:" in r.detail
 
 
 def test_a_comparison_of_sizes_is_proved_region_by_region():
@@ -518,7 +520,8 @@ def test_a_loop_of_symbolic_length_reports_the_error_inside_it():
     # staging the loop failed on the comparison; the fallback to unrolling then
     # failed on its own warning, `'T' > '16'`, and the report named that instead
     report = str(expex.tools.prove(running))
-    assert "'T + 1' == '7'" in report and "16" not in report
+    assert "`T + 1 == 7`" in report and "> 16" not in report and "'16'" not in report
+    assert "`if T + 1 == 7:" in report
     assert expex.tools.prove(running_split).status == "proved"
 
 
@@ -638,3 +641,41 @@ def half_angles[T, K](x: f32[T, K]) -> f32[T, K]:
 
 def test_divisibility_is_proved():
     assert expex.tools.prove(half_angles).status == "proved"
+
+
+def test_a_proof_names_the_sizes_that_were_numbers():
+    @fn
+    def split[T, H, K](x: f32[T, H * K], heads: H = 2) -> f32[H, T, K]:
+        return x.reshape(x.shape[0], heads, -1).transpose(1, 0, 2)
+
+    @fn
+    def rows[T](x: f32[T], n: int) -> f32[n, T]:
+        return jnp.tile(x, (n, 1))
+
+    r = prove(split)
+    assert r.status == "proved" and r.specialised == {"H": (2,)}
+    assert str(r).endswith("proved for all sizes >= 1, with H=2")  # a reshape to -1 has no answer at size 0
+    r = prove(rows)
+    assert r.specialised == {"n": (1, 2)} and r.verdict == "proved for all sizes, with n=1 or 2 (2 cases)"
+    assert prove(half_angles).specialised == {}
+
+
+def test_a_proof_says_when_it_starts_at_size_one():
+    @fn
+    def peak[T](x: f32[T]) -> f32:
+        return x.max()
+
+    @fn
+    def double[T](x: f32[T]) -> f32[T]:
+        return x * 2
+
+    @fn
+    def step[T](x: f32[T]) -> f32[T - 1]:
+        assert T >= 2
+        return x[1:] - x[:-1]
+
+    r = prove(peak)
+    assert r.status == "proved" and r.empty.startswith("at sizes T=0: ") and "zero-size" in r.empty
+    assert str(r).endswith("proved for all sizes >= 1")
+    assert prove(double).empty == "" and str(prove(double)).endswith("proved for all sizes")
+    assert prove(step).empty == ""  # its assert leaves size 0 out
