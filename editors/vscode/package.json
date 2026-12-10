@@ -1,0 +1,285 @@
+{
+  "name": "expex-shapes",
+  "displayName": "expex shapes",
+  "description": "Shapes on hover, shape errors, a live diagram of the function under the cursor and expex's graph editor.",
+  "version": "0.4.2",
+  "publisher": "expex",
+  "private": true,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/davidesartor/expex"
+  },
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Linters",
+    "Other"
+  ],
+  "activationEvents": [
+    "onLanguage:python"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "expex.showDiagram",
+        "title": "Show diagram",
+        "category": "expex",
+        "icon": "$(type-hierarchy)"
+      },
+      {
+        "command": "expex.check",
+        "title": "Check this file",
+        "category": "expex"
+      },
+      {
+        "command": "expex.toggleHints",
+        "title": "Toggle shape hints",
+        "category": "expex"
+      },
+      {
+        "command": "expex.showLog",
+        "title": "Show log",
+        "category": "expex",
+        "icon": "$(output)"
+      },
+      {
+        "command": "expex.restart",
+        "title": "Restart expex",
+        "category": "expex",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "expex.menu",
+        "title": "Menu",
+        "category": "expex"
+      },
+      {
+        "command": "expex.showDiagramOf",
+        "title": "Show diagram of",
+        "category": "expex"
+      },
+      {
+        "command": "expex.editGraph",
+        "title": "Edit graph",
+        "category": "expex",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "expex.pin",
+        "title": "Pin this diagram",
+        "category": "expex",
+        "icon": "$(pin)"
+      },
+      {
+        "command": "expex.follow",
+        "title": "Follow the cursor",
+        "category": "expex",
+        "icon": "$(pinned)"
+      },
+      {
+        "command": "expex.fit",
+        "title": "Fit diagram",
+        "category": "expex",
+        "icon": "$(screen-full)"
+      },
+      {
+        "command": "expex.goToSource",
+        "title": "Go to function",
+        "category": "expex",
+        "icon": "$(go-to-file)"
+      }
+    ],
+    "configuration": {
+      "title": "expex",
+      "properties": {
+        "expex.codeLens": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show \"Diagram\" and \"Edit graph\" above each struct and decorated function of a file that imports expex."
+        },
+        "expex.diagram.debounce": {
+          "type": "number",
+          "default": 300,
+          "description": "Milliseconds the cursor rests in another function before the Diagram view draws it."
+        },
+        "expex.diagram.direction": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "down",
+            "right"
+          ],
+          "enumDescriptions": [
+            "Top to bottom when the view is taller than wide (the side bar), else left to right.",
+            "Always top to bottom.",
+            "Always left to right."
+          ],
+          "default": "auto",
+          "description": "The direction diagrams flow in the Diagram view."
+        },
+        "expex.hints.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the shapes of assignments and returns as inlay hints at the end of their lines. Shapes are always on hover."
+        },
+        "expex.hints.scope": {
+          "type": "string",
+          "enum": [
+            "function",
+            "file"
+          ],
+          "enumDescriptions": [
+            "Only in the function under the cursor.",
+            "On every line of the file."
+          ],
+          "default": "function",
+          "description": "Where shape hints are shown."
+        },
+        "expex.python": {
+          "type": "string",
+          "default": "",
+          "description": "Python interpreter to run expex with, before the Python extension's. Empty: the selected interpreter if it is a virtual environment, else the workspace folder's .venv."
+        },
+        "expex.runOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Check a Python file when it is saved."
+        },
+        "expex.server": {
+          "type": "boolean",
+          "default": true,
+          "description": "Keep one `python -m expex serve` process per interpreter, which re-imports only the changed modules (about 0.5 s per save instead of 2 s). Off: one process per request."
+        },
+        "expex.timeout": {
+          "type": "number",
+          "default": 120,
+          "description": "Seconds before a check or a diagram is stopped (the expex process is then restarted)."
+        }
+      }
+    },
+    "menus": {
+      "editor/title": [
+        {
+          "command": "expex.showDiagram",
+          "when": "editorLangId == python",
+          "group": "navigation@90"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "expex.showDiagram",
+          "when": "editorLangId == python",
+          "group": "navigation@90"
+        },
+        {
+          "command": "expex.editGraph",
+          "when": "editorLangId == python",
+          "group": "navigation@91"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "expex.menu",
+          "when": "false"
+        },
+        {
+          "command": "expex.showDiagramOf",
+          "when": "false"
+        },
+        {
+          "command": "expex.pin",
+          "when": "false"
+        },
+        {
+          "command": "expex.follow",
+          "when": "false"
+        },
+        {
+          "command": "expex.fit",
+          "when": "false"
+        },
+        {
+          "command": "expex.goToSource",
+          "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "expex.pin",
+          "when": "view == expex.diagram && expex.following",
+          "group": "navigation@1"
+        },
+        {
+          "command": "expex.follow",
+          "when": "view == expex.diagram && !expex.following",
+          "group": "navigation@1"
+        },
+        {
+          "command": "expex.fit",
+          "when": "view == expex.diagram",
+          "group": "navigation@2"
+        },
+        {
+          "command": "expex.goToSource",
+          "when": "view == expex.diagram",
+          "group": "navigation@3"
+        },
+        {
+          "command": "expex.editGraph",
+          "when": "view == expex.diagram",
+          "group": "navigation@4"
+        },
+        {
+          "command": "expex.restart",
+          "when": "view == expex.diagram",
+          "group": "z@1"
+        },
+        {
+          "command": "expex.showLog",
+          "when": "view == expex.diagram",
+          "group": "z@2"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "expex.showDiagram",
+        "key": "ctrl+alt+d",
+        "mac": "cmd+alt+d",
+        "when": "editorLangId == python"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "expex",
+          "title": "expex",
+          "icon": "media/expex.svg"
+        }
+      ]
+    },
+    "views": {
+      "expex": [
+        {
+          "type": "webview",
+          "id": "expex.diagram",
+          "name": "Diagram"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "package": "vsce package"
+  },
+  "devDependencies": {
+    "@types/node": "^18.19.0",
+    "@types/vscode": "~1.75.0",
+    "@vscode/vsce": "^3.2.0",
+    "typescript": "^5.6.0"
+  }
+}
