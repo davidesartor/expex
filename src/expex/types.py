@@ -20,6 +20,8 @@
     ``count`` and masked reductions.
 ``ConfigWarning``
     The warning for a config entry that looks like a misspelt size or field.
+``BatchWarning``
+    The warning for a call mapped over extra leading axes by itself, with ``vectorize="warn"``.
 ``Arr``, ``Num``, ``Inexact``, ``Complex``, ``UInt``
     Dtype categories for annotations, less common than ``expex.Float``, ``Int``
     and ``Bool``: any dtype, any number, float or complex, complex, unsigned.
@@ -27,6 +29,7 @@
 """
 
 from .core.annotations.types import Arr, Complex, Inexact, Num, UInt
+from .core.batching import BatchWarning
 from .core.function import BoundFn, Fn
 from .core.modules import ConfigWarning
 from .core.staging.flow import Padded
@@ -43,6 +46,6 @@ from .lowering.tune import Tuning
 __all__ = [
     "Fn", "BoundFn",
     "Explain", "Report", "Reports", "Cost", "Summary", "Diff", "Diagram", "Inspect", "Watch", "Tuning",
-    "ConfigWarning", "Padded",
+    "ConfigWarning", "BatchWarning", "Padded",
     "Arr", "Num", "Inexact", "Complex", "UInt",
 ]  # fmt: skip

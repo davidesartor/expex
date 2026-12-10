@@ -84,7 +84,7 @@ repeat(jnp.ones(3), 4, 0.5).shape                       # (12,)
 | Option | |
 |---|---|
 | `jit=True` | always compile (the default compiles when it can); `False`: never |
-| `vectorize=False` | extra leading axes are an error instead of being [mapped over](functions.md#vectorising) (`True`, the default, keeps them mapped even with `expex.config(vectorize=False)`) |
+| `vectorize=False` | extra leading axes are an error instead of being [mapped over](functions.md#vectorising) (`True`, the default, keeps them mapped even with `expex.config(vectorize=False)`; `"warn"` maps them and raises a `BatchWarning`) |
 | `remat=True` | recompute in the backward pass (`jax.checkpoint`); or a policy: `"dots"`, `"dots_no_batch"`, `"everything"` |
 | `donate=("state",)` | compiled: reuse these arguments' buffers (parameter names; a donated argument cannot be used after the call) |
 | `compute_dtype=jnp.bfloat16` | [mixed precision](#mixed-precision): the body computes in bf16, the annotations keep the storage dtype |

@@ -63,6 +63,9 @@ JAX 0.12.
   `vectorize=False` (or `expex.config.vectorize = False`) opts out, and
   `f.vectorize(...)` maps explicitly. `@expex.fn(vectorize=True)` above `@jax.jit` is
   refused (EX802).
+- What a call mapped by itself is on record: `expex.tools.explain(f).mapped`, and
+  `vectorize="warn"` (the decorator, `expex.config.vectorize`, `EXPEX_VECTORIZE=warn`)
+  raises a `BatchWarning` naming each argument and its batch axes.
 - An `@expex.fn` is compiled on its first call (`expex.config.jit`), with the static
   arguments read from the signature; `jit=`, `remat=`, `donate=("state",)` (parameter
   names) and `expex.config.compile_cache = path`.
@@ -145,7 +148,8 @@ JAX 0.12.
   the proof (`report.specialised`).
 - `expex.tools.explain(f)`: the signature with its sizes (and the sizes defined and
   constrained in the body), the options in effect, how each statement was staged, the
-  passes on and those that fired, and the prover's result.
+  passes on and those that fired, and the prover's result; `.source` is the code that
+  runs once the control flow is converted.
 - `expex.tools.display(x)` shows any pytree with statistics, NaN counts and annotation
   mismatches, in a notebook or as text; structs show their sizes in treescope, and
   errors, proofs and costs have notebook displays.

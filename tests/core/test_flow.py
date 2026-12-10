@@ -611,6 +611,13 @@ def test_converted_source_is_inspectable():
         return -x
 
     assert "__expex_flow__.if_(" in f.converted_source
+    assert expex.tools.explain(f).source == f.converted_source
+
+    @fn
+    def g(x: f32) -> f32:
+        return -x
+
+    assert expex.tools.explain(g).source == "@fn\ndef g(x: f32) -> f32:\n    return -x\n"  # as written
 
 
 def test_loop_lowering_can_be_switched_off(monkeypatch):

@@ -377,7 +377,8 @@ makes the choice; each is on by default and can be switched off:
   branches instead of a `lax.cond`.
 
 `print(expex.tools.explain(f))` says how each statement ran (and
-`expex.tools.explain(f).flow` gives it as a dict); `@expex.fn(rewrite_control_flow=False)` opts out.
+`expex.tools.explain(f).flow` gives it as a dict), and `expex.tools.explain(f).source`
+is the converted code that runs; `@expex.fn(rewrite_control_flow=False)` opts out.
 
 ## Vectorising
 
@@ -463,6 +464,11 @@ ShapeError: normalize(): argument `scale` does not match its annotation, even wi
   `expex.config(vectorize=False)` (or `EXPEX_VECTORIZE=0`) for all of them.
   `@expex.fn(vectorize=True)` keeps it on for one
   function regardless.
+- To see what was mapped, `expex.tools.explain(f)` lists it (`.mapped`, one line
+  per argument, as in the error above). `vectorize="warn"` (on the decorator, as
+  `expex.config.vectorize = "warn"`, or `EXPEX_VECTORIZE=warn`) maps and raises
+  a `BatchWarning` (`expex.types`) that names each argument and its batch axes,
+  once for each shape a compiled function is traced with.
 - Functions annotated jaxtyping's way (`Float[Array, "b d"]`) are not mapped
   by themselves: they behave as `vectorize=False` unless the function says
   `vectorize=True` or `expex.config.vectorize` is set explicitly (by

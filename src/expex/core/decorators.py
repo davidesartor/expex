@@ -20,7 +20,7 @@ def fn(f: Callable[P, R], /) -> Fn[P, R]: ...
 def fn(
     *,
     jit: bool | None = None,
-    vectorize: bool | None = None,
+    vectorize: bool | str | None = None,
     remat: Any = False,
     donate: str | tuple[str, ...] = (),
     examples: dict[str, Any] | None = None,
@@ -35,7 +35,7 @@ def fn(
     /,
     *,
     jit: bool | None = None,
-    vectorize: bool | None = None,
+    vectorize: bool | str | None = None,
     remat: Any = False,
     donate: str | tuple[str, ...] = (),
     examples: dict[str, Any] | None = None,

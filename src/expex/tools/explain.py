@@ -6,12 +6,14 @@ sizes, constraints), the options in effect, how each converted statement ran
 ``staging.flow.LOG``), the lowering passes (on for this backend, and fired when
 last traced: ``lowering.last_fired``) and the prover's verdict. The parts stay
 available as attributes: ``.signature``, ``.options``, ``.flow``, ``.passes``,
-``.check``.
+``.check``, ``.mapped`` (what the last call mapped by itself mapped over), and ``.source``, the
+code that runs once the control flow is converted.
 """
 
 import functools
 import inspect
 import linecache
+import textwrap
 from typing import Any
 
 from ..core.annotations.errors import coded
@@ -53,6 +55,11 @@ class Explain:
         }
 
     @property
+    def mapped(self) -> tuple[str, ...]:
+        """What the last call mapped by itself mapped over, one line per argument (empty: none was)."""
+        return self.fn.mapped
+
+    @property
     def flow(self) -> dict[int, str]:
         """How each converted ``if`` / ``while`` / ``for`` last ran, by line number.
 
@@ -78,6 +85,13 @@ class Explain:
                 if start <= line < start + len(lines):
                     out[line] = how
         return dict(sorted(out.items()))
+
+    @property
+    def source(self) -> str:
+        """The code that runs: the function with its control flow converted, or as written if it was not."""
+        if self.fn.converted:
+            return self.fn.converted_source
+        return textwrap.dedent(inspect.getsource(self.fn.raw))
 
     @property
     def passes(self) -> dict[str, dict[str, Any]]:
@@ -106,6 +120,7 @@ class Explain:
     def __str__(self) -> str:
         f = self.fn
         passes = self.passes  # before proving, whose traces record nothing for the passes
+        mapped = self.mapped
         check = self.check  # first: proving traces the function, which records how it stages
         out = [self.signature, f"  defined at {self.location}"]
         for k, e in f.defs.items():
@@ -124,6 +139,8 @@ class Explain:
                 out.append(f"      {how}")
         else:
             out.append(f"  control flow: not converted ({f.convert_note})")
+        for i, what in enumerate(mapped):
+            out.append(("  mapped by itself when last traced: " if i == 0 else "    ") + what)
         out.extend(_passes_lines(passes, lowering_fired(f)))
         out.append("  check: " + "\n    ".join(str(check).splitlines()))
         return "\n".join(out)

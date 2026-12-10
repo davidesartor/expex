@@ -7,6 +7,7 @@ from the second call with the same shapes on.
 import importlib.util
 import pathlib
 import sys
+import warnings
 
 import jax
 import jax.numpy as jnp
@@ -334,3 +335,27 @@ def test_compiled_struct_method():
         assert jnp.allclose(m.vectorize(h), first, atol=1e-6)
     m2 = m.replace(w=2 * m.w)  # new weights, same shapes: the compiled call takes them
     assert jnp.allclose(m2.vectorize(h), 2 * first, atol=1e-5)
+
+
+def test_a_call_mapped_by_itself_says_what_it_mapped():
+    @fn
+    def scale[D](x: f32[D], y: f32[D]) -> f32[D]:
+        return x * y
+
+    y = jnp.ones(4)
+    assert scale.mapped == ()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", expex.types.BatchWarning)
+        scale(jnp.ones((3, 4)), y)  # quietly, by default
+    assert len(scale.mapped) == 1 and scale.mapped[0].startswith("`x: ")
+    assert scale.mapped[0].endswith("[3, 4]` is a batch [3] of f32[D]")
+    report = expex.tools.explain(scale)
+    assert report.mapped == scale.mapped and "mapped by itself when last traced: `x: " in str(report)
+
+    with expex.config(vectorize="warn"):
+        with pytest.warns(expex.types.BatchWarning, match=r"scale\(\) was mapped over extra leading axes: `x: .*is a batch \[2\] of f32\[D\]"):
+            scale(jnp.ones((2, 4)), y)
+    loud = fn(vectorize="warn")(scale.raw)
+    with pytest.warns(expex.types.BatchWarning, match=r"is a batch \[5\] of f32\[D\]"):
+        assert loud(jnp.ones((5, 4)), y).shape == (5, 4)
+    assert expex.tools.explain(loud).options["vectorize"] == "warn"

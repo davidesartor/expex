@@ -2,7 +2,9 @@
 
 import contextvars
 import inspect
+import os
 import re
+import warnings
 from typing import TYPE_CHECKING, Any, Callable
 
 import jax
@@ -21,6 +23,14 @@ if TYPE_CHECKING:
 
 class Rebatch(Exception):
     """Internal: a call's argument check failed on extra leading axes it may map over."""
+
+
+class BatchWarning(UserWarning):
+    """A call was mapped over extra leading axes by itself, with ``vectorize="warn"``."""
+
+
+#: Files whose frames a BatchWarning skips, to point at the call that was mapped.
+_SKIPPED = (os.path.dirname(os.path.dirname(__file__)), os.path.dirname(jax.__file__))
 
 
 _RANK = re.compile(r"expected \d+ ax(is|es), got \d+\.")
@@ -60,6 +70,11 @@ def vectorize(f: Fn[Any, Any], args: tuple[Any, ...], kwargs: dict[str, Any], au
     leaves, batches, bshape = batch_plan(f, ba.arguments, what, auto)
     if not bshape:
         return f._direct(args, original)
+    if auto:
+        f.mapped = _mapped(leaves, batches)
+        if f._auto() == "warn":
+            said = f"{f.name}() was mapped over extra leading axes: " + "; ".join(f.mapped) + "."
+            warnings.warn(said, BatchWarning, skip_file_prefixes=_SKIPPED)
 
     if not keys.tracing() and lowering.enabled("compile_eager_maps"):  # run compiled, if seen before
         out = lowering.compile_eager_maps.call(f, auto, args, original)
@@ -187,6 +202,15 @@ def _axes(b: tuple[Any, ...]) -> str:
     return "[" + ", ".join(map(str, b)) + "]"
 
 
+def _mapped(leaves: list[tuple[Spec, Any, str]], batches: list[tuple[Any, ...]]) -> tuple[str, ...]:
+    """Each argument a call maps over: ``"`x: f32[32, 5, 8]` is a batch [32] of f32[T, D]"``."""
+    return tuple(
+        f"`{path}: {describe(v)}` is a batch {_axes(b)} of {spec}"
+        for (spec, v, path), b in zip(leaves, batches)
+        if b
+    )
+
+
 def _per_element(
     f: Fn[Any, Any], e: ShapeError, path: str, leaves: list[tuple[Spec, Any, str]], batches: list[tuple[Any, ...]]
 ) -> ShapeError:
@@ -195,12 +219,7 @@ def _per_element(
     lines[0] = lines[0].removesuffix(".") + ", even with the extra leading axes mapped over."
     if len(lines) > 3 and lines[3].startswith("    received") and any(p == path and b for (_, _, p), b in zip(leaves, batches)):
         lines[3] += "  (one element)"
-    mapped = [
-        f"`{path}: {describe(v)}` is a batch {_axes(b)} of {spec}"
-        for (spec, v, path), b in zip(leaves, batches)
-        if b
-    ]
-    note = "    Extra leading axes are mapped over automatically: " + "; ".join(mapped) + "."
+    note = "    Extra leading axes are mapped over automatically: " + "; ".join(_mapped(leaves, batches)) + "."
     at = 5  # after the reason (see messages.error): head, "", declared, received, "", reason
     while at < len(lines) and lines[at] != "":
         at += 1

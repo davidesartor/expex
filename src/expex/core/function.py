@@ -62,8 +62,10 @@ class Config:
         #: keeps them from matching (``@expex.fn(vectorize=False)`` opts one function out).
         #: Functions annotated jaxtyping's way (``Float[Array, "b t"]``) are left out
         #: unless this is set explicitly (here, by ``expex.config(vectorize=...)`` or by
-        #: ``EXPEX_VECTORIZE``), or the function says ``vectorize=True``.
-        self.vectorize: bool = os.environ.get("EXPEX_VECTORIZE", "1") not in ("0", "false", "")
+        #: ``EXPEX_VECTORIZE``), or the function says ``vectorize=True``. ``"warn"`` maps
+        #: and says so, with a ``BatchWarning`` naming the arguments and the axes.
+        mapping = os.environ.get("EXPEX_VECTORIZE", "1")
+        self.vectorize: bool | str = "warn" if mapping == "warn" else mapping not in ("0", "false", "")
         #: Mixed precision for every ``@fn`` without a setting of its own (``jnp.bfloat16``,
         #: or a name): float inputs cast to it, float results back to their declared dtype.
         self.compute_dtype: Any = os.environ.get("EXPEX_COMPUTE_DTYPE") or None
@@ -306,6 +308,9 @@ class Fn(Generic[P, R]):
     #: ``@expex.fn(passes=...)``: lowering pass settings of its own, normalized (see ``lowering``):
     #: in effect while a call to it is traced, over ``expex.config.passes``.
     passes: dict[str, Any] | None = None
+    #: What the last call mapped by itself mapped over, one line per argument (empty: none was):
+    #: ``"`x: f32[32, 5, 8]` is a batch [32] of f32[T, D]"``. Set when the call is traced.
+    mapped: tuple[str, ...] = ()
 
     def __init__(
         self,
@@ -328,7 +333,8 @@ class Fn(Generic[P, R]):
         #: ``@expex.fn(vectorize=...)``: whether a call maps over extra leading axes of its
         #: arguments by itself. None follows ``expex.config.vectorize`` (on by default),
         #: except for jaxtyping-annotated functions (``_jaxtyping``): off unless set.
-        self.auto_vectorize: bool | None = None
+        #: ``"warn"`` maps and raises a ``BatchWarning``.
+        self.auto_vectorize: bool | str | None = None
         #: ``@expex.fn(jit=...)``: None follows ``expex.config.jit``.
         self.jit: bool | None = None
         #: ``@expex.fn(donate=...)``: the names of the parameters a compiled call may donate.
@@ -679,8 +685,8 @@ class Fn(Generic[P, R]):
             if own is not None:
                 lowering.leave(own)
 
-    def _auto(self) -> bool:
-        """Whether calls map over extra leading axes by themselves."""
+    def _auto(self) -> bool | str:
+        """Whether calls map over extra leading axes by themselves (``"warn"``: yes, with a warning)."""
         if self.auto_vectorize is not None:
             return self.auto_vectorize
         if self._jaxtyping and not Config._vectorize_set:
