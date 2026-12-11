@@ -40,7 +40,13 @@ png = ["matplotlib>=3.8"]
 # the notebooks in examples/notebooks/ (build.py --execute also needs Playwright for the images)
 notebooks = ["jupyter", "nbformat", "nbclient", "ipykernel", "optax>=0.2.9", "matplotlib>=3.8"]
 test = ["pytest>=8", "pytest-xdist>=3"]
-dev = ["expex[test]", "pyright", "mypy", "optax>=0.2.9"]
+dev = [
+    "expex[test]",
+    "pyright",
+    "mypy",
+    "optax>=0.2.9",
+    "pyrefly>=1.5.3",
+]
 docs = ["mkdocs>=1.6", "mkdocs-material>=9.5"]
 
 [project.urls]

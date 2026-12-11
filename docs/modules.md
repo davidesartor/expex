@@ -93,7 +93,7 @@ Heads(jnp.eye(8)).split(jnp.ones((5, 8))).shape      # (4, 5, 2)
 print(expex.tools.prove(Heads.split).ok)                      # True
 ```
 
-**Type checkers** (pyright, mypy) see an `expex.Module` and an `expex.Struct` as a frozen
+**Type checkers** (pyright, mypy, pyrefly) see an `expex.Module` and an `expex.Struct` as a frozen
 dataclass (`typing.dataclass_transform`): they know the fields, their types,
 the value constructor `Block(w, b)`, and that assigning a field is an
 error. `Stack.build(key, D=64)` is an ordinary classmethod that returns a

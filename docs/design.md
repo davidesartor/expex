@@ -726,7 +726,10 @@ was dropped and a wrong shape passed. They are now an error when the function is
 - **Type checkers do not understand it all.** Under mypy, `f32[T + 1]` needs
   `# type: ignore[valid-type]` and a leading `assert T >= 2` needs
   `# type: ignore[misc]`. Fixed sizes (`Rows: Literal[6]`,
-  `class Rows(Dim, size=6)`) type-check unchanged.
+  `class Rows(Dim, size=6)`) type-check unchanged. pyright, mypy and pyrefly
+  check the arguments and fields as arrays; none of them checks a shape:
+  pyrefly's own shape checking reads `Array[[B, T]]` with `B: IntVar`, and
+  refuses such a `B` in `f32[B, T]`.
 - **Automatic batching can hide mismatches.** In code whose annotations were
   never enforced, an array with an extra axis is mapped over instead of
   rejected. In the dynamax run with batching on, the 26 `ShapeError`s from

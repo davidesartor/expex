@@ -19,7 +19,7 @@ def error_lines(output: str) -> set[int]:
     return {
         int(m.group(1))
         for line in output.splitlines()
-        if "error" in line and (m := re.search(r"usage\.py:(\d+)", line))
+        if "error" in line.lower() and (m := re.search(r"usage\.py:(\d+)", line))
     }
 
 
@@ -38,3 +38,11 @@ def test_mypy():
     assert error_lines(r.stdout) == EXPECTED, r.stdout
     r = subprocess.run([*cmd, "src/expex"], capture_output=True, text=True, cwd=ROOT)
     assert r.returncode == 0, r.stdout
+
+
+def test_pyrefly():
+    pytest.importorskip("pyrefly")
+    cmd = [sys.executable, "-m", "pyrefly", "check", "--preset", "default", "--output-format", "min-text"]
+    cmd += ["--python-interpreter-path", sys.executable, "--search-path", "src"]
+    r = subprocess.run([*cmd, str(USAGE)], capture_output=True, text=True, cwd=ROOT)
+    assert error_lines(r.stdout + r.stderr) == EXPECTED, r.stdout + r.stderr

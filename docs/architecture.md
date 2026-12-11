@@ -202,7 +202,7 @@ prover, cost, summary, diagrams, display; `tests/tools/debug/` for the debugging
 and the pytest plugin), and `tests/test_layering.py` for the layers' imports. Beside
 them: `tests/docs/` (every code block of the README and the guide, the notebooks,
 `expex.tools.prove` on every example), `tests/typing/` (pyright and mypy on `src` and
-`usage.py`), `tests/ports/` for ports checked against their originals (with
+`usage.py`, pyrefly on `usage.py`), `tests/ports/` for ports checked against their originals (with
 `tests/data/`), and `tests/fuzz/` for the differential fuzzer (`test_fuzz_smoke.py` in CI,
 the bugs it found in `test_fuzz_found.py`,
 `python -m tests.fuzz.run` for long runs, also with `EXPEX_PASSES=none` or one pass off).

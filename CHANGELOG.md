@@ -237,7 +237,8 @@ JAX 0.12.
   updates are kept.
 - `debug.find_nan`, parts of the prover and the merged dots read JAX internals
   (`core/jax_private.py`); they are tested on JAX 0.12.1 only.
-- Static type checkers need some `# type: ignore`s (see `docs/design.md`).
+- Static type checkers (pyright, mypy and pyrefly are tested) need some `# type: ignore`s and
+  check no shapes (see `docs/design.md`).
 - No GPU benchmarks yet; compile times are often longer than the originals'.
 
 ### Check this release
