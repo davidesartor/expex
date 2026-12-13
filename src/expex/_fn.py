@@ -1,4 +1,4 @@
-"""``@expex.fn`` and ``expex.check``."""
+"""``@expex.fn``, ``expex.check`` and ``@expex.unchecked``."""
 
 from __future__ import annotations
 
@@ -18,6 +18,15 @@ from ._spec import UNCHECKED, Parser, Spec, axis_sizes, function_annotations, on
 
 _PARAM_TYPES = (typing.TypeVar, typing.TypeVarTuple)
 _POSITIONAL = (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+
+
+def unchecked[F](f: F) -> F:
+    """Leave a function unchecked by :func:`install_import_hook` and ``pytest --expex``."""
+    try:
+        f.__expex_unchecked__ = True  # type: ignore[attr-defined]
+    except AttributeError:
+        pass
+    return f
 
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
