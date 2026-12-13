@@ -21,8 +21,8 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Typing :: Typed",
 ]
-# Tested with JAX 0.12.1 and NumPy 2.5.
-dependencies = ["jax>=0.12", "numpy>=2.0"]
+# Tested with JAX 0.12.0 and 0.12.1, NumPy 2.2 and 2.5 (the lowest versions run in CI).
+dependencies = ["jax>=0.12", "numpy>=2.2"]
 
 [project.optional-dependencies]
 test = ["pytest>=8", "pytest-xdist>=3"]

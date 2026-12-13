@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   test:
-    name: tests, with the type checkers
+    name: tests, with pyright, mypy and pyrefly
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -26,6 +26,8 @@ jobs:
           cache-dependency-path: pyproject.toml
       - run: pip install -e ".[dev]"
       - run: pytest -q -p no:cacheprovider
+      - run: pyright src
+      - run: mypy src/expex
 
   minimal:
     name: tests, JAX only
@@ -41,3 +43,14 @@ jobs:
       - run: pip install -e ".[test]"
       - run: pytest -q -p no:cacheprovider -rs
 
+  lowest:
+    name: tests, lowest supported JAX and NumPy
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv venv --python 3.14
+      - run: uv pip install --resolution lowest-direct -e ".[test]"
+      - run: uv run --no-sync python -c "import jax, numpy; print('jax', jax.__version__, 'numpy', numpy.__version__)"
+      - run: uv run --no-sync pytest -q -p no:cacheprovider -rs

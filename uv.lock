@@ -113,7 +113,7 @@ test = [
 requires-dist = [
     { name = "jax", specifier = ">=0.12" },
     { name = "mypy", marker = "extra == 'dev'" },
-    { name = "numpy", specifier = ">=2.0" },
+    { name = "numpy", specifier = ">=2.2" },
     { name = "pyrefly", marker = "extra == 'dev'", specifier = ">=1.5.3" },
     { name = "pyright", marker = "extra == 'dev'" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8" },
