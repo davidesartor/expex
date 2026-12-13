@@ -1,6 +1,7 @@
 """expex: type hints for JAX arrays, with their shapes, checked on every call."""
 
-from ._errors import AnnotationError
+from ._errors import AnnotationError, ShapeError
+from ._fn import check
 from ._types import (
     Array,
     Bool,
@@ -30,10 +31,12 @@ from ._types import (
 __version__ = "0.1.0"
 
 __all__ = [
+    # check
+    "check",
     # annotate
     "Array", "Bool", "Int", "UInt", "Float", "Complex", "Num", "Key",
     "bool_", "bf16", "f16", "f32", "f64", "i8", "i16", "i32", "i64",
     "u8", "u16", "u32", "u64", "c64", "c128",
     # errors
-    "AnnotationError",
+    "ShapeError", "AnnotationError",
 ]  # fmt: skip
