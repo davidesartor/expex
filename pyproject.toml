@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "expex"
-dynamic = ["version", "readme"]  # __version__ in src/expex/core/__init__.py; README.md, see below
-description = "Explicit generic constants in type annotations, to supercharge JAX."
+dynamic = ["version", "readme"]  # __version__ in src/expex/__init__.py; README.md, see below
+description = "Type hints for JAX arrays, with their shapes, checked on every call."
 requires-python = ">=3.14"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -21,46 +21,18 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Typing :: Typed",
 ]
-# Tested with JAX 0.12.1 and NumPy 2.5 (see benchmarks/results/); debug.find_nan and parts
-# of the prover read JAX internals, so later JAX versions may need work.
+# Tested with JAX 0.12.1 and NumPy 2.5.
 dependencies = ["jax>=0.12", "numpy>=2.0"]
 
 [project.optional-dependencies]
-# the libraries expex works with (docs/interop.md), tested with these versions
-interop = [
-    "equinox>=0.13",
-    "flax>=0.12",
-    "optax>=0.2.9",
-    "orbax-checkpoint>=0.12",
-    "jaxtyping>=0.3",
-    "beartype>=0.20",
-]
-# PNG export of diagrams without a browser (with Playwright or Chromium installed, it uses those)
-png = ["matplotlib>=3.8"]
-# the notebooks in examples/notebooks/ (build.py --execute also needs Playwright for the images)
-notebooks = ["jupyter", "nbformat", "nbclient", "ipykernel", "optax>=0.2.9", "matplotlib>=3.8"]
 test = ["pytest>=8", "pytest-xdist>=3"]
-dev = [
-    "expex[test]",
-    "pyright",
-    "mypy",
-    "optax>=0.2.9",
-    "pyrefly>=1.5.3",
-]
-docs = ["mkdocs>=1.6", "mkdocs-material>=9.5"]
+dev = ["expex[test]", "pyright", "mypy", "pyrefly>=1.5.3"]
 
 [project.urls]
 Homepage = "https://github.com/davidesartor/expex"
-Documentation = "https://davidesartor.github.io/expex/"
 Repository = "https://github.com/davidesartor/expex"
 Issues = "https://github.com/davidesartor/expex/issues"
 Changelog = "https://github.com/davidesartor/expex/blob/main/CHANGELOG.md"
-
-[project.scripts]
-expex = "expex.dev.cli:main"
-
-[project.entry-points.pytest11]
-expex = "expex.dev.pytest_plugin"
 
 # PyPI's page is README.md with its relative links and images pointed at GitHub.
 [tool.hatch.metadata.hooks.fancy-pypi-readme]
@@ -78,7 +50,7 @@ pattern = '\]\((?!https?:|#)([^)\s:]+)\)'
 replacement = '](https://github.com/davidesartor/expex/blob/main/\1)'
 
 [tool.hatch.version]
-path = "src/expex/core/__init__.py"
+path = "src/expex/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/expex"]
@@ -88,14 +60,13 @@ exclude = ["__pycache__", "*.pyc"]
 include = [
     "/src/expex",
     "/tests",
-    "/examples",
     "/docs",
     "/README.md",
     "/CHANGELOG.md",
     "/LICENSE",
     "/pyproject.toml",
 ]
-exclude = ["__pycache__", "*.pyc", "*.ipynb"]
+exclude = ["__pycache__", "*.pyc"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -104,7 +75,3 @@ testpaths = ["tests"]
 include = ["src", "tests/typing/usage.py"]
 pythonVersion = "3.14"
 
-[[tool.mypy.overrides]]
-# optional: the PNG fallback renderer, imported only when it is installed
-module = ["matplotlib", "matplotlib.*"]
-ignore_missing_imports = true
