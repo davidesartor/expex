@@ -30,6 +30,7 @@ def check(value: Any, annotation: Any, **sizes: int | tuple[int, ...]) -> dict[s
             env.bind(s, v if isinstance(v, tuple) else int(v), "given")
     try:
         match(spec, value, env, "")
+        env.resolve(final=True)
     except Mismatch as m:
         where = f" at `{m.path}`" if m.path else ""
         raise ShapeError(

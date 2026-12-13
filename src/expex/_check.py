@@ -32,6 +32,7 @@ class Env:
     def __init__(self, preset: dict[Size, Any] | None = None):
         self.values: dict[Size, Any] = dict(preset or {})
         self.origin: dict[Size, str] = {}
+        self.pending: list[tuple[Expr, int, str, Any, Any]] = []  # an expression not yet decidable
 
     # -- sizes
 
@@ -94,8 +95,7 @@ class Env:
             if v != actual:
                 raise Mismatch(f"{origin} should be {d!r} = {v} ({self._with(d)}), but is {actual}.", path, spec, value)
             return
-        names = ", ".join(n.name for n in self.unknown(d))
-        raise Mismatch(f"{origin} is {actual}, as {d!r}, but {names} is not known here.", path, spec, value)
+        self.pending.append((d, actual, origin, spec, (value, path)))
 
     def _with(self, e: Expr) -> str:
         seen: list[Size] = []
@@ -103,6 +103,88 @@ class Env:
             if n not in seen:
                 seen.append(n)
         return "with " + ", ".join(f"{n.name}={self.value(n)}" for n in seen)
+
+    def resolve(self, final: bool) -> None:
+        """Decide the pending expressions, solving each for its one unknown size."""
+        progress = True
+        while progress and self.pending:
+            progress = False
+            for item in list(self.pending):
+                e, actual, origin, spec, (value, path) = item
+                unknown = self.unknown(e)
+                if len(unknown) > 1:
+                    continue
+                if not unknown:
+                    self.pending.remove(item)
+                    progress = True
+                    v = self.evaluate(e)
+                    if v != actual:
+                        raise Mismatch(f"{origin} should be {e!r} = {v} ({self._with(e)}), but is {actual}.", path, spec, value)
+                    continue
+                solved = _solve(e, actual, self)
+                if solved is _MANY:
+                    continue  # `T // 2`: several T fit; another axis may decide it
+                self.pending.remove(item)
+                progress = True
+                if solved is None or solved < 0:
+                    known = [n for n in e.names() if self.value(n) is not None]
+                    ctx = f" with {', '.join(f'{n.name}={self.value(n)}' for n in known)}" if known else ""
+                    raise Mismatch(f"{origin} is {actual}, which is not {e!r} for any {unknown[0].name}{ctx}.", path, spec, value)
+                self.bind(unknown[0], solved, f"{origin}, as {e!r} = {actual}")
+        if final and self.pending:
+            e, actual, origin, spec, (value, path) = self.pending[0]
+            unknown = self.unknown(e)
+            names = ", ".join(n.name for n in unknown)
+            raise Mismatch(
+                f"{origin} is {actual}, as {e!r}, but {names} cannot be decided from it: "
+                f"give {'one of them' if len(unknown) > 1 else 'it'} a plain axis or an argument "
+                f"(`{unknown[0].name.lower()}: {unknown[0].name}`).",
+                path,
+                spec,
+                value,
+            )
+
+
+class _Many:
+    """``_solve``'s answer when several values fit (``T // 2 == 3``: T is 6 or 7)."""
+
+
+_MANY: Any = _Many()
+
+
+def _solve(e: Any, target: int, env: Env) -> Any:
+    """The one value of the unknown size in ``e`` for which ``e == target``: None if there is
+    none, ``_MANY`` if there are several."""
+    if isinstance(e, Size):
+        return target
+    if isinstance(e, int):
+        return None
+    left_unknown = bool(env.unknown(e.left))
+    known = env.evaluate(e.right if left_unknown else e.left)
+    other = e.left if left_unknown else e.right
+    if known is None:
+        return None
+    if e.op == "+":
+        t = target - known
+    elif e.op == "-":
+        t = target + known if left_unknown else known - target
+    elif e.op == "*":
+        if known == 0 or target % known:
+            return None
+        t = target // known
+    else:  # // and % have no single answer
+        return _MANY
+    solved = _solve(other, t, env)
+    if solved is None or solved is _MANY:
+        return solved
+    # check, since a nested expression may round
+    trial = dict(env.values)
+    unknown = env.unknown(other)
+    env.values[unknown[0]] = solved
+    ok = env.evaluate(e) == target
+    env.values = trial
+    return solved if ok else None
+
 
 # ---------------------------------------------------------------------------
 # Matching
