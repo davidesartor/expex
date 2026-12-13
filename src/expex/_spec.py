@@ -8,6 +8,7 @@ be swapped), which makes ``f32[T + 1]`` a value expex can read.
 from __future__ import annotations
 
 import annotationlib
+import collections.abc as cabc
 import dataclasses
 import types
 import typing
@@ -56,11 +57,43 @@ class SizeSpec(Spec):
     size: Size | Expr
 
 
+@dataclasses.dataclass(eq=False)
+class NoneSpec(Spec):
+    pass
+
+
+@dataclasses.dataclass(eq=False)
+class TupleSpec(Spec):
+    items: tuple[Spec, ...]
+    rest: Spec | None = None  # tuple[X, ...]: any length, every item X
+
+
+@dataclasses.dataclass(eq=False)
+class SeqSpec(Spec):
+    kind: Any
+    item: Spec
+
+
+@dataclasses.dataclass(eq=False)
+class DictSpec(Spec):
+    value: Spec
+
+
+@dataclasses.dataclass(eq=False)
+class UnionSpec(Spec):
+    options: tuple[Spec, ...]
+    written: str
+
+
 def written(ann: Any) -> str:
     """An annotation as it would be written in source."""
     if isinstance(ann, (ArrayAnn, DType, Size, Expr)):
         return repr(ann)
+    if ann is None or ann is type(None):
+        return "None"
     origin = typing.get_origin(ann)
+    if origin in (typing.Union, types.UnionType):
+        return " | ".join(written(a) for a in typing.get_args(ann))
     if origin is not None:
         args = typing.get_args(ann)
         name = getattr(origin, "__name__", None) or repr(origin)
@@ -210,13 +243,33 @@ class Parser:
             return self.array(ann, None)
         if isinstance(ann, (Size, Expr)):
             return SizeSpec(ann)
+        if ann is None or ann is type(None):
+            return NoneSpec()
         if isinstance(ann, typing.TypeAliasType) and not ann.__type_params__:
             return self.parse(ann.__value__)
         origin = typing.get_origin(ann)
         args = typing.get_args(ann)
         if origin is typing.Annotated:
             return self.parse(args[0])
-        # anything else (int, str, a class, a container) is left to type checkers
+        if origin in (typing.Union, types.UnionType):
+            options = tuple(self.parse(a) for a in args)
+            if not any(o.checks for o in options if not isinstance(o, NoneSpec)):
+                return UNCHECKED
+            return UnionSpec(options, written(ann))
+        if origin is tuple:
+            if args == ():
+                return TupleSpec(())
+            if len(args) == 2 and args[1] is Ellipsis:
+                item = self.parse(args[0])
+                return TupleSpec((), item) if item.checks else UNCHECKED
+            return TupleSpec(tuple(self.parse(a) for a in args))
+        if origin in (list, cabc.Sequence, cabc.MutableSequence):
+            item = self.parse(args[0]) if args else UNCHECKED
+            return SeqSpec(origin, item) if item.checks else UNCHECKED
+        if origin in (dict, cabc.Mapping, cabc.MutableMapping):
+            value = self.parse(args[1]) if len(args) == 2 else UNCHECKED
+            return DictSpec(value) if value.checks else UNCHECKED
+        # anything else (int, str, a class, a TypeVar used as a type) is left to type checkers
         return UNCHECKED
 
 
@@ -234,6 +287,18 @@ def axis_sizes(spec: Spec, into: set[Size]) -> set[Size]:
                 into.update(d.names())
             elif isinstance(d, Unpacked):
                 into.add(d.size)
+    elif isinstance(spec, TupleSpec):
+        for s in spec.items:
+            axis_sizes(s, into)
+        if spec.rest is not None:
+            axis_sizes(spec.rest, into)
+    elif isinstance(spec, SeqSpec):
+        axis_sizes(spec.item, into)
+    elif isinstance(spec, DictSpec):
+        axis_sizes(spec.value, into)
+    elif isinstance(spec, UnionSpec):
+        for s in spec.options:
+            axis_sizes(s, into)
     return into
 
 
@@ -243,4 +308,21 @@ def only_sizes(spec: Spec, sizes: set[Size]) -> Spec:
         s = spec.size
         names = [s] if isinstance(s, Size) else s.names()
         return spec if all(n in sizes or n.fixed is not None for n in names) else UNCHECKED
+    if isinstance(spec, TupleSpec):
+        items = tuple(only_sizes(s, sizes) for s in spec.items)
+        rest = None if spec.rest is None else only_sizes(spec.rest, sizes)
+        if not any(s.checks for s in items) and (rest is None or not rest.checks):
+            return UNCHECKED if spec.items or spec.rest is not None else spec
+        return TupleSpec(items, rest)
+    if isinstance(spec, SeqSpec):
+        item = only_sizes(spec.item, sizes)
+        return SeqSpec(spec.kind, item) if item.checks else UNCHECKED
+    if isinstance(spec, DictSpec):
+        value = only_sizes(spec.value, sizes)
+        return DictSpec(value) if value.checks else UNCHECKED
+    if isinstance(spec, UnionSpec):
+        options = tuple(only_sizes(s, sizes) for s in spec.options)
+        if not any(o.checks for o in options if not isinstance(o, NoneSpec)):
+            return UNCHECKED
+        return UnionSpec(options, spec.written)
     return spec

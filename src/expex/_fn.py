@@ -199,7 +199,7 @@ def check(value: Any, annotation: Any, **sizes: int | tuple[int, ...]) -> dict[s
     """Check ``value`` against ``annotation`` and return the sizes it binds.
 
     >>> check(x, f32[Any, 3])
-    >>> check(x, f32[N, 3], N=4)   # N = TypeVar("N"); a size given in advance must match
+    >>> check((x, y), tuple[f32[N], f32[N]], N=3)   # N = TypeVar("N"); a size given in advance must match
     """
     table: dict[Any, Any] = {}
     try:

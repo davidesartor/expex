@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import collections.abc as cabc
 from typing import Any
 
 import numpy as np
@@ -9,7 +10,7 @@ from jax.core import Tracer
 
 from ._errors import Mismatch
 from ._sizes import Expr, Size, Unpacked
-from ._spec import ANY, ArraySpec, SizeSpec, Spec
+from ._spec import ANY, ArraySpec, DictSpec, NoneSpec, SeqSpec, SizeSpec, Spec, TupleSpec, UnionSpec
 from ._types import KeyDType, is_key, short_dtype
 
 
@@ -34,6 +35,12 @@ class Env:
         self.values: dict[Size, Any] = dict(preset or {})
         self.origin: dict[Size, str] = {}
         self.pending: list[tuple[Expr, int, str, Any, Any]] = []  # an expression not yet decidable
+
+    def snapshot(self) -> tuple[dict[Size, Any], dict[Size, str], list[Any]]:
+        return dict(self.values), dict(self.origin), list(self.pending)
+
+    def restore(self, snap: tuple[dict[Size, Any], dict[Size, str], list[Any]]) -> None:
+        self.values, self.origin, self.pending = dict(snap[0]), dict(snap[1]), list(snap[2])
 
     # -- sizes
 
@@ -209,6 +216,33 @@ def match(spec: Spec, value: Any, env: Env, path: str) -> None:
         _match_array(spec, value, env, path)
     elif isinstance(spec, SizeSpec):
         _match_size(spec, value, env, path)
+    elif isinstance(spec, NoneSpec):
+        if value is not None:
+            raise Mismatch(f"expected None, got {describe(value)}.", path, spec, value)
+    elif isinstance(spec, TupleSpec):
+        if not isinstance(value, tuple):
+            raise Mismatch(f"expected a tuple, got {describe(value)}.", path, spec, value)
+        if spec.rest is not None:
+            for i, v in enumerate(value):
+                match(spec.rest, v, env, f"{path}[{i}]")
+            return
+        if len(value) != len(spec.items):
+            raise Mismatch(f"expected a tuple of {len(spec.items)}, got one of {len(value)}.", path, spec, value)
+        for i, (s, v) in enumerate(zip(spec.items, value)):
+            match(s, v, env, f"{path}[{i}]")
+    elif isinstance(spec, SeqSpec):
+        kind = list if spec.kind is list else cabc.Sequence
+        if not isinstance(value, kind) or isinstance(value, (str, bytes)):
+            raise Mismatch(f"expected a {'list' if kind is list else 'sequence'}, got {describe(value)}.", path, spec, value)
+        for i, v in enumerate(value):
+            match(spec.item, v, env, f"{path}[{i}]")
+    elif isinstance(spec, DictSpec):
+        if not isinstance(value, cabc.Mapping):
+            raise Mismatch(f"expected a dict, got {describe(value)}.", path, spec, value)
+        for k, v in value.items():
+            match(spec.value, v, env, f"{path}[{k!r}]")
+    elif isinstance(spec, UnionSpec):
+        _match_union(spec, value, env, path)
 
 
 def _match_size(spec: SizeSpec, value: Any, env: Env, path: str) -> None:
@@ -226,6 +260,19 @@ def _match_size(spec: SizeSpec, value: Any, env: Env, path: str) -> None:
             raise Mismatch(f"should be {size}, but is {int(value)}.", path, spec, value)
         return
     env.size(size, int(value), "the value", spec, value, path)
+
+
+def _match_union(spec: UnionSpec, value: Any, env: Env, path: str) -> None:
+    reasons = []
+    for option in spec.options:
+        snap = env.snapshot()
+        try:
+            match(option, value, env, path)
+            return
+        except Mismatch as m:
+            env.restore(snap)
+            reasons.append(m.reason)
+    raise Mismatch(f"matches none of {spec.written}: " + " / ".join(reasons), path, spec, value)
 
 
 def _match_array(spec: ArraySpec, value: Any, env: Env, path: str) -> None:
