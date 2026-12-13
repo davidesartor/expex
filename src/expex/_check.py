@@ -5,10 +5,11 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
+from jax.core import Tracer
 
 from ._errors import Mismatch
 from ._sizes import Expr, Size, Unpacked
-from ._spec import ANY, ArraySpec, Spec
+from ._spec import ANY, ArraySpec, SizeSpec, Spec
 from ._types import KeyDType, is_key, short_dtype
 
 
@@ -85,7 +86,7 @@ class Env:
         if isinstance(d, Size):
             known = self.value(d)
             if known is None:
-                self.bind(d, actual, f"{_arg(path)} {origin}")
+                self.bind(d, actual, _arg(path) if origin == "the value" else f"{_arg(path)} {origin}")
             elif known != actual:
                 raise Mismatch(f"{origin} should be {d.name} = {known} ({self.where(d)}), but is {actual}.", path, spec, value)
             return
@@ -206,6 +207,25 @@ def match(spec: Spec, value: Any, env: Env, path: str) -> None:
         return
     if isinstance(spec, ArraySpec):
         _match_array(spec, value, env, path)
+    elif isinstance(spec, SizeSpec):
+        _match_size(spec, value, env, path)
+
+
+def _match_size(spec: SizeSpec, value: Any, env: Env, path: str) -> None:
+    if isinstance(value, bool) or not isinstance(value, (int, np.integer)):
+        sd = _shape_dtype(value)
+        if sd is not None and isinstance(value, Tracer):
+            return  # a traced int: its value is not known while tracing
+        if sd is not None and sd[0] == () and np.issubdtype(sd[1], np.integer):
+            value = int(value)  # a concrete 0-d integer array
+        else:
+            raise Mismatch(f"expected an int (the size {spec.size!r}), got {describe(value)}.", path, spec, value)
+    size = spec.size
+    if isinstance(size, int):
+        if int(value) != size:
+            raise Mismatch(f"should be {size}, but is {int(value)}.", path, spec, value)
+        return
+    env.size(size, int(value), "the value", spec, value, path)
 
 
 def _match_array(spec: ArraySpec, value: Any, env: Env, path: str) -> None:

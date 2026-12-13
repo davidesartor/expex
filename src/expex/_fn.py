@@ -12,7 +12,7 @@ from typing import Any, Callable, overload
 from ._check import Env, describe, match
 from ._errors import AnnotationError, Mismatch, ShapeError
 from ._sizes import Size
-from ._spec import UNCHECKED, Parser, Spec, axis_sizes, function_annotations, size_for, written
+from ._spec import UNCHECKED, Parser, Spec, axis_sizes, function_annotations, only_sizes, size_for, written
 
 _PARAM_TYPES = (typing.TypeVar, typing.TypeVarTuple)
 _POSITIONAL = (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
@@ -30,6 +30,10 @@ class _Signature:
         self.anns = function_annotations(src, self.sizes, strict)
         parser = Parser(self.sizes)
         specs: dict[str, Spec] = {name: parser.parse(ann) for name, ann in self.anns.items()}
+        used: set[Size] = set()
+        for s in specs.values():
+            axis_sizes(s, used)
+        specs = {k: only_sizes(s, used) for k, s in specs.items()}
         self.ret = specs.pop("return", UNCHECKED)
         self.params = [
             (p.name, p.kind, specs[p.name]) for p in self.sig.parameters.values() if specs.get(p.name, UNCHECKED).checks

@@ -49,6 +49,13 @@ class ArraySpec(Spec):
         self.var = next((i for i, d in enumerate(self.dims) if isinstance(d, Unpacked) or d is Ellipsis), None)
 
 
+@dataclasses.dataclass(eq=False)
+class SizeSpec(Spec):
+    """An int that is a size: ``heads: H``."""
+
+    size: Size | Expr
+
+
 def written(ann: Any) -> str:
     """An annotation as it would be written in source."""
     if isinstance(ann, (ArrayAnn, DType, Size, Expr)):
@@ -201,6 +208,8 @@ class Parser:
             return self.array(ann.dtype, ann.items)
         if isinstance(ann, DType):
             return self.array(ann, None)
+        if isinstance(ann, (Size, Expr)):
+            return SizeSpec(ann)
         if isinstance(ann, typing.TypeAliasType) and not ann.__type_params__:
             return self.parse(ann.__value__)
         origin = typing.get_origin(ann)
@@ -212,7 +221,7 @@ class Parser:
 
 
 # ---------------------------------------------------------------------------
-# Sizes used as axes
+# Which type parameters are sizes
 
 
 def axis_sizes(spec: Spec, into: set[Size]) -> set[Size]:
@@ -227,3 +236,11 @@ def axis_sizes(spec: Spec, into: set[Size]) -> set[Size]:
                 into.add(d.size)
     return into
 
+
+def only_sizes(spec: Spec, sizes: set[Size]) -> Spec:
+    """Drop ``SizeSpec``s of type parameters that are never an axis: in ``def f[T](x: T)``, T is a type."""
+    if isinstance(spec, SizeSpec):
+        s = spec.size
+        names = [s] if isinstance(s, Size) else s.names()
+        return spec if all(n in sizes or n.fixed is not None for n in names) else UNCHECKED
+    return spec

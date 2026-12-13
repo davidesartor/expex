@@ -115,3 +115,37 @@ def test_annotation_errors_when_defined():
     with pytest.raises(AnnotationError, match="T / 2"):
         exec("@expex.fn\ndef f[T](x: f32[T / 2]): return x", ns)
 
+
+# -- size arguments
+
+
+def test_size_arguments():
+    @expex.fn
+    def f[N](n: N, x: f32[N]) -> f32[N]:
+        return x
+
+    f(3, jnp.ones(3))
+    with pytest.raises(ShapeError, match="argument `x`"):
+        f(3, jnp.ones(4))
+    with pytest.raises(ShapeError, match="expected an int"):
+        f("3", jnp.ones(3))
+    with pytest.raises(ShapeError, match="expected an int"):
+        f(True, jnp.ones(1))
+
+
+def test_products_are_solved_from_a_size_argument():
+    @expex.fn
+    def f[T, H, K](x: f32[T, H * K], heads: H) -> f32[T, H, K]:
+        return x.reshape(T, H, K)
+
+    assert f(jnp.ones((2, 6)), 3).shape == (2, 3, 2)
+    with pytest.raises(ShapeError, match="axis 1 is 7, which is not H \\* K for any K with H=3"):
+        f(jnp.ones((2, 7)), 3)
+
+
+def test_a_type_parameter_that_is_not_a_size():
+    @expex.fn
+    def first[T, N](x: f32[N], y: T) -> T:
+        return y
+
+    assert first(jnp.ones(2), "a") == "a"
