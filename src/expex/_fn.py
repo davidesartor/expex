@@ -5,6 +5,7 @@ from __future__ import annotations
 import annotationlib
 import functools
 import inspect
+import os
 import types
 import typing
 from typing import Any, Callable, overload
@@ -18,6 +19,21 @@ _PARAM_TYPES = (typing.TypeVar, typing.TypeVarTuple)
 _POSITIONAL = (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
 
 
+def _relative(path: str) -> str:
+    try:
+        rel = os.path.relpath(path)
+    except ValueError:
+        return path
+    return path if rel.startswith("..") else rel
+
+
+def _location(f: Any) -> str:
+    code = getattr(f, "__code__", None)
+    if code is None:
+        return ""
+    return f"{_relative(code.co_filename)}:{code.co_firstlineno}"
+
+
 class _Signature:
     """What expex read from one function's annotations."""
 
@@ -25,11 +41,15 @@ class _Signature:
         self.f = f
         src = inspect.unwrap(f)  # `@expex.fn @jax.jit def ...`: the annotations are the inner function's
         self.name = getattr(src, "__qualname__", getattr(src, "__name__", "function"))
+        self.where = _location(src)
         self.sizes: dict[Any, Any] = {}  # TypeVar -> Size
         self.sig = inspect.signature(src, annotation_format=annotationlib.Format.FORWARDREF)
-        self.anns = function_annotations(src, self.sizes, strict)
-        parser = Parser(self.sizes)
-        specs: dict[str, Spec] = {name: parser.parse(ann) for name, ann in self.anns.items()}
+        try:
+            self.anns = function_annotations(src, self.sizes, strict)
+            parser = Parser(self.sizes)
+            specs: dict[str, Spec] = {name: parser.parse(ann) for name, ann in self.anns.items()}
+        except AnnotationError as e:
+            raise AnnotationError(f"{self.name}() at {self.where}: {e}") from None
         used: set[Size] = set()
         for s in specs.values():
             axis_sizes(s, used)
@@ -107,7 +127,23 @@ class _Signature:
             if inner:
                 head += f" at `{name}{inner}`"
         lines = [head + ".", "", f"    declared  {declared}", f"    received  {describe(m.value)}", "", f"    {m.reason}"]
+        if self.where:
+            lines.append("")
+            lines.append(f"  {self.name}() is defined at {self.where}")
         return ShapeError("\n".join(lines))
+
+    def context(self, env: Env, arguments: dict[str, Any]) -> str:
+        """A note for an error raised inside the body: the sizes, and what each argument was."""
+        sizes = ", ".join(
+            f"{'*' if s.variadic else ''}{s.name}={tuple(v) if s.variadic else v}" for s, v in env.values.items()
+        )
+        head = f"in {self.name}()" + (f" ({self.where})" if self.where else "")
+        lines = [head + (f", with {sizes}:" if sizes else ":")]
+        for name, _, _ in self.params:
+            if name in arguments:
+                lines.append(f"    {name}: {self.written(name)}  received {describe(arguments[name])}")
+        return "\n".join(lines)
+
 
 def _wrap(f: Callable[..., Any]) -> Callable[..., Any]:
     state: dict[str, Any] = {}
@@ -148,7 +184,17 @@ def _wrap(f: Callable[..., Any]) -> Callable[..., Any]:
             env.resolve(final=not sig.ret.checks)
         except Mismatch as m:
             raise sig.mismatch(m, "argument") from None
-        out = sig.body(env)(*args, **kwargs)
+        try:
+            out = sig.body(env)(*args, **kwargs)
+        except Exception as e:
+            # an error inside the body (JAX's shape errors, mostly): say which sizes it ran with
+            if not isinstance(e, (ShapeError, AnnotationError)) and not getattr(e, "__expex_noted__", False):
+                try:
+                    e.add_note(sig.context(env, arguments))
+                    e.__expex_noted__ = True  # type: ignore[attr-defined]
+                except Exception:
+                    pass
+            raise
         if sig.ret.checks:
             try:
                 match(sig.ret, out, env, "")
