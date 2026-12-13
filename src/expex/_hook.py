@@ -8,7 +8,7 @@ import sys
 import types
 from typing import Any
 
-from ._fn import _Signature, fn
+from ._fn import _Signature, disabled, fn
 
 
 def _wants(f: Any, file: str | None) -> bool:
@@ -98,10 +98,12 @@ def install_import_hook(*packages: str) -> None:
 
     Call it before the packages are imported (at the top of a script, or in ``conftest.py``);
     modules already imported are instrumented in place. ``@expex.unchecked`` opts a function
-    or class out.
+    or class out, and ``EXPEX_DISABLE=1`` turns the hook off.
     """
     if not packages:
         raise TypeError("install_import_hook() takes the names of the packages to check")
+    if disabled():
+        return
     sys.meta_path.insert(0, _Finder(tuple(packages)))
     for name, module in list(sys.modules.items()):
         if module is not None and _matches(name, packages):

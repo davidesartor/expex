@@ -29,6 +29,11 @@ def unchecked[F](f: F) -> F:
     return f
 
 
+def disabled() -> bool:
+    """``EXPEX_DISABLE=1``: ``@expex.fn`` returns functions unchanged, and the import hook does nothing."""
+    return os.environ.get("EXPEX_DISABLE", "").lower() in ("1", "true", "yes")
+
+
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _JAX = os.sep + "jax" + os.sep
 
@@ -258,6 +263,8 @@ def fn(f: Any = None, /) -> Any:
     """
     if f is None:
         return fn
+    if disabled():
+        return f
     if isinstance(f, staticmethod):
         return staticmethod(fn(f.__func__))
     if isinstance(f, classmethod):

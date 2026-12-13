@@ -169,3 +169,16 @@ def test_fast_and_keyword_calls_agree():
     with pytest.raises(ShapeError, match="argument `scale`"):
         f(jnp.ones(2), jnp.ones(2), scale=jnp.ones(2))
 
+
+def test_disabled(monkeypatch):
+    monkeypatch.setenv("EXPEX_DISABLE", "1")
+
+    def f(x: f32[3]) -> f32[3]:
+        return x
+
+    assert expex.fn(f) is f
+    import sys
+
+    before = list(sys.meta_path)
+    expex.install_import_hook("nothing_to_hook")
+    assert sys.meta_path == before
