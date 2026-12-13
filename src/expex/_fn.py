@@ -6,6 +6,7 @@ import annotationlib
 import functools
 import inspect
 import os
+import sys
 import types
 import typing
 from typing import Any, Callable, overload
@@ -17,6 +18,21 @@ from ._spec import UNCHECKED, Parser, Spec, axis_sizes, function_annotations, on
 
 _PARAM_TYPES = (typing.TypeVar, typing.TypeVarTuple)
 _POSITIONAL = (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_JAX = os.sep + "jax" + os.sep
+
+
+def _call_site() -> str:
+    """Where the checked function was called from: the first frame outside expex and JAX."""
+    frame = sys._getframe(2)
+    while frame is not None:
+        name = frame.f_code.co_filename
+        if not name.startswith(_HERE) and _JAX not in name and not name.startswith("<frozen"):
+            return f"{_relative(name)}:{frame.f_lineno}"
+        frame = frame.f_back  # type: ignore[assignment]
+    return ""
 
 
 def _relative(path: str) -> str:
@@ -112,7 +128,7 @@ class _Signature:
         except TypeError:
             return None
 
-    def mismatch(self, m: Mismatch, role: str) -> ShapeError:
+    def mismatch(self, m: Mismatch, role: str, site: str) -> ShapeError:
         name, _, rest = m.path.partition(".")
         name, bracket, index = name.partition("[")
         inner = bracket + index + ("." + rest if rest else "")
@@ -127,8 +143,11 @@ class _Signature:
             if inner:
                 head += f" at `{name}{inner}`"
         lines = [head + ".", "", f"    declared  {declared}", f"    received  {describe(m.value)}", "", f"    {m.reason}"]
-        if self.where:
+        if site or self.where:
             lines.append("")
+        if site:
+            lines.append(f"  called at {site}")
+        if self.where:
             lines.append(f"  {self.name}() is defined at {self.where}")
         return ShapeError("\n".join(lines))
 
@@ -183,7 +202,7 @@ def _wrap(f: Callable[..., Any]) -> Callable[..., Any]:
                     match(spec, v, env, name)
             env.resolve(final=not sig.ret.checks)
         except Mismatch as m:
-            raise sig.mismatch(m, "argument") from None
+            raise sig.mismatch(m, "argument", _call_site()) from None
         try:
             out = sig.body(env)(*args, **kwargs)
         except Exception as e:
@@ -200,7 +219,7 @@ def _wrap(f: Callable[..., Any]) -> Callable[..., Any]:
                 match(sig.ret, out, env, "")
                 env.resolve(final=True)
             except Mismatch as m:
-                raise sig.mismatch(m, "result") from None
+                raise sig.mismatch(m, "result", _call_site()) from None
         return out
 
     wrapper.__expex__ = True  # type: ignore[attr-defined]

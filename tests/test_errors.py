@@ -63,3 +63,24 @@ def test_annotation_error_names_the_function():
         ns: dict = {"expex": expex, "f32": f32}
         exec("@expex.fn\ndef f[T](x: f32[T / 2]): return x", ns)
 
+
+def test_mismatch_names_the_call_site():
+    @expex.fn
+    def f[N](x: f32[N], y: f32[N]):
+        return x
+
+    def caller():
+        return f(jnp.ones(2), jnp.ones(3))  # the line the message points at
+
+    with pytest.raises(ShapeError) as e:
+        caller()
+    import inspect
+
+    line = inspect.getsourcelines(caller)[1] + 1
+    assert f"  called at tests/test_errors.py:{line}\n" in str(e.value)
+
+
+def test_call_site_under_jit_is_the_users_code():
+    with pytest.raises(ShapeError) as e:
+        jax.jit(project)(jnp.ones((2, 3)), jnp.ones((4, 4)))
+    assert "called at tests/test_errors.py:" in str(e.value)
